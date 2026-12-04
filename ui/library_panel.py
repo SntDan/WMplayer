@@ -37,6 +37,7 @@ from ui.widgets import ContextMenu
 
 
 class LibraryPanel(QWidget):
+    play_library_from = pyqtSignal(str)
     play_paths_now = pyqtSignal(list)
     enqueue_paths = pyqtSignal(list)
     play_next_paths = pyqtSignal(list)
@@ -243,7 +244,7 @@ class LibraryPanel(QWidget):
         if not path:
             return
 
-        self.play_paths_now.emit([path])
+        self.play_library_from.emit(path)
 
     def _on_context_menu(self, pos) -> None:
         item = self.list.itemAt(pos)

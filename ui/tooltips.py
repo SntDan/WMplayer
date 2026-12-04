@@ -3,7 +3,7 @@
 from math import ceil
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPoint, QPersistentModelIndex, QRect, Qt, QTimer
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPersistentModelIndex, Qt, QTimer
 from PyQt6.QtGui import (
     QAbstractTextDocumentLayout, QColor, QCursor, QFontMetrics, QPainter, QPalette,
     QTextDocument, QTextOption,
@@ -12,8 +12,6 @@ from PyQt6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QLabel, QStyle,
     QStyleOptionButton, QStyleOptionViewItem, QWidget,
 )
-
-from .list_delegates import CoverRowDelegate, ROLE_SUBTITLE
 
 
 def _text_rect(widget, rect, text, alignment, font=None):
@@ -123,10 +121,9 @@ class HoverToolTips(QObject):
     def _hover(self, widget: QWidget, position: QPoint) -> None:
         # Mouse moves also reach ancestors; resolve the widget under the pointer.
         widget = QApplication.widgetAt(position) or widget
-        source, index, text, rects = self._target(widget, position)
-        local_pos = source.mapFromGlobal(position) if source is not None else QPoint()
-        rect = next((r for r in rects if r.adjusted(-4, -3, 4, 3).contains(local_pos)), QRect())
-        if not text or rect.isEmpty():
+        source, index, text, rect = self._target(widget, position)
+        if (not text or rect.isEmpty()
+                or not rect.adjusted(-4, -3, 4, 3).contains(source.mapFromGlobal(position))):
             if source is not None and (source is not self._source or index != self._index):
                 self._hide()
             else:
@@ -157,33 +154,24 @@ class HoverToolTips(QObject):
                 widget.setMouseTracking(True)
                 index = view.indexAt(widget.mapFromGlobal(position))
                 if not index.isValid():
-                    return None, None, "", ()
+                    return None, None, "", None
                 text = index.data(Qt.ItemDataRole.ToolTipRole)
                 if not text:
-                    text = index.data(Qt.ItemDataRole.DisplayRole) or ""
-                    subtitle = index.data(ROLE_SUBTITLE)
-                    if subtitle:
-                        text = f"{text}\n{subtitle}"
+                    return widget, None, "", None
                 option = QStyleOptionViewItem()
                 option.initFrom(view)
                 delegate = view.itemDelegateForIndex(index)
                 delegate.initStyleOption(option, index)
                 option.rect = view.visualRect(index)
                 option.rect.setWidth(widget.width())
-                if isinstance(delegate, CoverRowDelegate):
-                    rects = [
-                        _text_rect(widget, rect, value, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, font)
-                        for rect, font, value in delegate.text_rows(option, index) if value
-                    ]
-                else:
-                    rect = view.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, view)
-                    rects = [_text_rect(widget, rect, option.text, option.displayAlignment, option.font)]
-                return widget, QPersistentModelIndex(index), text, rects
+                rect = view.style().subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, view)
+                text_rect = _text_rect(widget, rect, option.text, option.displayAlignment, option.font)
+                return widget, QPersistentModelIndex(index), text, text_rect
             if widget.toolTip():
                 widget.setMouseTracking(True)
-                return widget, None, widget.toolTip(), (_widget_text_rect(widget),)
+                return widget, None, widget.toolTip(), _widget_text_rect(widget)
             widget = widget.parentWidget()
-        return None, None, "", ()
+        return None, None, "", None
 
     def _leave(self) -> None:
         self._show_timer.stop()

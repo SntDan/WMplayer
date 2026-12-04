@@ -429,6 +429,7 @@ class MainWindow(QMainWindow):
             self._on_save_queue_as_playlist
         )
 
+        self.library_panel.play_library_from.connect(self._play_library_from)
         self.library_panel.play_paths_now.connect(self._play_paths_now)
         self.library_panel.enqueue_paths.connect(self._enqueue_paths)
         self.library_panel.play_next_paths.connect(self._play_next_paths)
@@ -935,6 +936,14 @@ class MainWindow(QMainWindow):
                 except Exception:
                     pass
         return tracks
+
+    def _play_library_from(self, path: str) -> None:
+        tracks = self._library.tracks
+        for index, track in enumerate(tracks):
+            if track.path == path:
+                start_index = self._playlist.replace_with_tracks(tracks, index)
+                self._play_index(start_index)
+                return
 
     def _play_paths_now(self, paths: List[str]) -> None:
         """Insert the requested songs after the current song and start them."""

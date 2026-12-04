@@ -104,7 +104,7 @@ class CoverRowDelegate(QStyledItemDelegate):
             paint_hr_badge(painter, badge_rect)
             painter.restore()
 
-        rows = self.text_rows(option, index)
+        rows = self._text_rows(option, index)
         if not rows:
             painter.restore()
             return
@@ -127,10 +127,7 @@ class CoverRowDelegate(QStyledItemDelegate):
         painter.drawLine(rows[0][0].left(), rect.bottom(), rect.right(), rect.bottom())
         painter.restore()
 
-    def text_rows(self, option: QStyleOptionViewItem, index):
-        """Share the painted text geometry with tooltip hit testing."""
-        if index.data(ROLE_SECTION_HEADER):
-            return []
+    def _text_rows(self, option: QStyleOptionViewItem, index):
         text_x = option.rect.left() + self.THUMB_PX - 1 + self.PAD
         text_w = option.rect.right() - 14 - _HR_BADGE_SLOT_W - self.PAD - text_x
         if text_w < 30:
