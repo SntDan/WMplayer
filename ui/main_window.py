@@ -564,6 +564,7 @@ class MainWindow(QMainWindow):
             self.artists_panel.stack.setCurrentIndex(0)
 
     def _retranslate_ui(self) -> None:
+        self.player_panel.retranslate()
         self.segmented.retranslate()
         for panel in (
             self.library_panel,

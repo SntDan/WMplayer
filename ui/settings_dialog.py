@@ -288,7 +288,7 @@ class SettingsDialog(QDialog):
 
     def _add_playlist_file(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(
-            self, tr("choose_playlist_file"), "", "M3U Playlist (*.m3u8 *.m3u)"
+            self, tr("choose_playlist_file"), "", tr("m3u_playlist_filter")
         )
         for path in paths:
             self._add_playlist_location_item(path)

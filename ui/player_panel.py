@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 from core.metadata import TrackMetadata
 from core.playlist import RepeatMode
 
+from .i18n import tr
 from .widgets import (
     AlbumCover,
     CircleButton,
@@ -65,6 +66,7 @@ class PlayerPanel(QWidget):
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
+        self._has_track: bool = False
         self._build_ui()
         self._shuffled: bool = False
         self._repeat: RepeatMode = RepeatMode.NONE
@@ -133,17 +135,14 @@ class PlayerPanel(QWidget):
 
         self.lbl_title = ScrollingLabel(self)
         self._set_info_label_font(self.lbl_title, PLAYER_INFO_TITLE_PX, bold=True)
-        self.lbl_title.setText("Song")
 
         self.lbl_artist = ScrollingLabel(self)
         self._set_info_label_font(self.lbl_artist, PLAYER_INFO_ARTIST_PX)
-        self.lbl_artist.setText("Artist")
         self.lbl_artist.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_artist.double_clicked.connect(self.artist_double_clicked.emit)
 
         self.lbl_album = ScrollingLabel(self)
         self._set_info_label_font(self.lbl_album, PLAYER_INFO_ALBUM_PX, color="#9E9E9E")
-        self.lbl_album.setText("Album")
         self.lbl_album.setCursor(Qt.CursorShape.PointingHandCursor)
         self.lbl_album.double_clicked.connect(self.album_double_clicked.emit)
 
@@ -158,7 +157,6 @@ class PlayerPanel(QWidget):
 
         self.btn_library = IconButton("library", size=32)
         self.btn_library.setFixedSize(QSize(32, PLAYER_LIBRARY_BUTTON_HEIGHT))
-        self.btn_library.setToolTip("Lyrics")
         self.btn_library.set_enabled_visual(False)
         self.btn_library.set_icon_y_offset(PLAYER_LIBRARY_ICON_Y_OFFSET)
         self.btn_library.clicked.connect(self.library_clicked.emit)
@@ -189,7 +187,6 @@ class PlayerPanel(QWidget):
         ctrl_row.setSpacing(0)
 
         self.btn_shuffle = IconButton("shuffle", size=32)
-        self.btn_shuffle.setToolTip("Shuffle")
         self.btn_shuffle.clicked.connect(self._on_shuffle_clicked)
 
         self.btn_prev = CircleButton("prev", size=52)
@@ -202,7 +199,6 @@ class PlayerPanel(QWidget):
         self.btn_next.clicked.connect(self.next_clicked.emit)
 
         self.btn_repeat = IconButton("repeat", size=32)
-        self.btn_repeat.setToolTip("Repeat")
         self.btn_repeat.clicked.connect(self._on_repeat_clicked)
 
         ctrl_row.addWidget(self.btn_shuffle, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -222,13 +218,10 @@ class PlayerPanel(QWidget):
         bottom_row.setContentsMargins(0, 0, 0, 0)
         bottom_row.setSpacing(0)
         self.btn_back = IconButton("back", size=32)
-        self.btn_back.setToolTip("Back to queue")
         self.btn_back.clicked.connect(self.back_clicked.emit)
         self.btn_files = IconButton("folder", size=32)
-        self.btn_files.setToolTip("Library")
         self.btn_files.clicked.connect(self.open_files_clicked.emit)
         self.btn_settings = IconButton("settings", size=32)
-        self.btn_settings.setToolTip("Settings")
         self.btn_settings.clicked.connect(self.settings_clicked.emit)
         bottom_row.addWidget(self.btn_back, 0, Qt.AlignmentFlag.AlignLeft)
         bottom_row.addStretch(1)
@@ -236,6 +229,19 @@ class PlayerPanel(QWidget):
         bottom_row.addStretch(1)
         bottom_row.addWidget(self.btn_settings, 0, Qt.AlignmentFlag.AlignRight)
         below.addLayout(bottom_row)
+        self.retranslate()
+
+    def retranslate(self) -> None:
+        self.btn_library.setToolTip(tr("lyrics"))
+        self.btn_shuffle.setToolTip(tr("shuffle"))
+        self.btn_repeat.setToolTip(tr("repeat"))
+        self.btn_back.setToolTip(tr("back_to_queue"))
+        self.btn_files.setToolTip(tr("library"))
+        self.btn_settings.setToolTip(tr("settings"))
+        if not self._has_track:
+            self.lbl_title.setText(tr("song_placeholder"))
+            self.lbl_artist.setText(tr("artist_placeholder"))
+            self.lbl_album.setText(tr("album_placeholder"))
 
     def _set_info_label_font(
         self,
@@ -256,9 +262,10 @@ class PlayerPanel(QWidget):
 
     def set_track(self, track: Optional[TrackMetadata], index: int, total: int) -> None:
         if track is None:
-            self.lbl_title.setText("Song")
-            self.lbl_artist.setText("Artist")
-            self.lbl_album.setText("Album")
+            self._has_track = False
+            self.lbl_title.setText(tr("song_placeholder"))
+            self.lbl_artist.setText(tr("artist_placeholder"))
+            self.lbl_album.setText(tr("album_placeholder"))
             self.lbl_index.setText(f"0/{total}")
             self.cover.set_cover(None)
             self.lbl_dur.setText("00:00")
@@ -268,6 +275,7 @@ class PlayerPanel(QWidget):
             self.hr_badge.set_visible_hr(False)
             self._reset_info_scrolling()
             return
+        self._has_track = True
         self.lbl_title.setText(track.title)
         self.lbl_artist.setText(track.artist)
         self.lbl_album.setText(track.album)

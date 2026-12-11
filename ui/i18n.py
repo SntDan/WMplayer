@@ -1,8 +1,56 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
+
+from PyQt6.QtCore import QCoreApplication, QTranslator
 
 _LANG = "en"
+_QT_TRANSLATOR: Optional[QTranslator] = None
+
+_QT_ZH_STRINGS = {
+    "OK": "确定",
+    "&OK": "确定",
+    "Cancel": "取消",
+    "&Cancel": "取消",
+    "Yes": "是",
+    "&Yes": "是",
+    "No": "否",
+    "&No": "否",
+    "Close": "关闭",
+    "&Close": "关闭",
+    "Apply": "应用",
+    "&Apply": "应用",
+    "Reset": "重置",
+    "&Reset": "重置",
+    "Save": "保存",
+    "&Save": "保存",
+    "Open": "打开",
+    "&Open": "打开",
+    "Restore Defaults": "恢复默认",
+    "&Undo": "撤销",
+    "&Redo": "重做",
+    "Cu&t": "剪切",
+    "&Copy": "复制",
+    "&Paste": "粘贴",
+    "Delete": "删除",
+    "Select All": "全选",
+}
+
+
+class _QtZhTranslator(QTranslator):
+    def isEmpty(self) -> bool:  # noqa: N802
+        return False
+
+    def translate(
+        self,
+        context: Optional[str],
+        sourceText: Optional[str],  # noqa: N803
+        disambiguation: Optional[str] = None,
+        n: int = -1,
+    ) -> str:
+        if not sourceText:
+            return ""
+        return _QT_ZH_STRINGS.get(sourceText, "")
 
 
 _STRINGS = {
@@ -56,6 +104,9 @@ _STRINGS = {
         "artist_track_count": "{artist} · {tracks} songs",
         "unknown_artist": "Unknown Artist",
         "unknown_album": "Unknown Album",
+        "song_placeholder": "Song",
+        "artist_placeholder": "Artist",
+        "album_placeholder": "Album",
         "no_cover": "No Cover",
         "scanning": "Scanning...",
         "scan_progress": "Scanning {done}/{total}",
@@ -67,6 +118,7 @@ _STRINGS = {
         "remove_selected": "Remove Selected",
         "choose_library_root": "Choose Library Root",
         "choose_playlist_file": "Choose Playlist File",
+        "m3u_playlist_filter": "M3U Playlist (*.m3u8 *.m3u)",
         "volume": "Volume",
         "auto_resume": "Restore last playback position on startup",
         "album_continuation": "Play remaining album tracks in order",
@@ -89,6 +141,9 @@ _STRINGS = {
         "default_playlist_dir": "Default directory: {path}",
         "sequential_play": "Play in Order",
         "shuffle_play": "Shuffle Play",
+        "shuffle": "Shuffle",
+        "repeat": "Repeat",
+        "back_to_queue": "Back to queue",
         "back": "Back",
         "no_lrc": "No matching .lrc file",
         "plain_text": "Plain Text",
@@ -164,6 +219,9 @@ _STRINGS = {
         "artist_track_count": "{artist} · {tracks} 首",
         "unknown_artist": "未知歌手",
         "unknown_album": "未知专辑",
+        "song_placeholder": "歌曲",
+        "artist_placeholder": "歌手",
+        "album_placeholder": "专辑",
         "no_cover": "无封面",
         "scanning": "正在扫描...",
         "scan_progress": "扫描中 {done}/{total}",
@@ -175,6 +233,7 @@ _STRINGS = {
         "remove_selected": "移除选中",
         "choose_library_root": "选择曲库根目录",
         "choose_playlist_file": "选择歌单文件",
+        "m3u_playlist_filter": "M3U 歌单 (*.m3u8 *.m3u)",
         "volume": "音量",
         "auto_resume": "启动时恢复上次播放进度",
         "album_continuation": "点击专辑歌曲后顺播剩余曲目",
@@ -191,6 +250,9 @@ _STRINGS = {
         "default_playlist_dir": "默认目录: {path}",
         "sequential_play": "顺序播放",
         "shuffle_play": "随机播放",
+        "shuffle": "随机播放",
+        "repeat": "循环播放",
+        "back_to_queue": "返回播放队列",
         "back": "返回",
         "no_lrc": "没有同名 .lrc 文件",
         "plain_text": "纯文本",
@@ -215,9 +277,23 @@ _STRINGS = {
 }
 
 
+def _sync_qt_translator(lang: str) -> None:
+    global _QT_TRANSLATOR
+    app = QCoreApplication.instance()
+    if app is None:
+        return
+    if _QT_TRANSLATOR is not None:
+        app.removeTranslator(_QT_TRANSLATOR)
+        _QT_TRANSLATOR = None
+    if lang == "zh":
+        _QT_TRANSLATOR = _QtZhTranslator(app)
+        app.installTranslator(_QT_TRANSLATOR)
+
+
 def set_language(lang: str) -> None:
     global _LANG
     _LANG = "zh" if lang == "zh" else "en"
+    _sync_qt_translator(_LANG)
 
 
 def language() -> str:

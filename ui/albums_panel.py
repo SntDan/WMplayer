@@ -226,7 +226,7 @@ class AlbumsPanel(QWidget):
 
     def _set_artist_cover(self) -> None:
         pixmap = _first_album_cover(self._albums_tracks)
-        _set_cover_label(self.lbl_artist_cover, pixmap, "No\nCover")
+        _set_cover_label(self.lbl_artist_cover, pixmap, tr("no_cover"))
 
     def _apply_filter(self, text: str) -> None:
         filter_items_by_text(self.list_albums, text)
