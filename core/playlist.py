@@ -6,10 +6,11 @@ import random
 from collections import defaultdict, deque
 from copy import copy
 from enum import Enum
-from typing import List, Optional
+from typing import Iterable, List, Optional, Tuple
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from core.config import normalize_track_path
 from core.metadata import TrackMetadata
 
 
@@ -34,6 +35,20 @@ class Playlist(QObject):
         self._shuffled: bool = False
         self._repeat: RepeatMode = RepeatMode.NONE
         self._original_order: Optional[List[TrackMetadata]] = None
+        self._shuffle_excluded_keys: set[str] = set()
+        self._shuffle_hidden_ids: set[int] = set()
+
+    def set_shuffle_excluded_paths(self, paths: Iterable[str]) -> None:
+        """Update the set of track paths excluded from shuffle playback."""
+        self._shuffle_excluded_keys = {
+            normalize_track_path(path) for path in paths if path
+        }
+
+    def is_shuffle_excluded(self, path: str) -> bool:
+        return bool(path) and normalize_track_path(path) in self._shuffle_excluded_keys
+
+    def _is_track_shuffle_excluded(self, track: TrackMetadata) -> bool:
+        return self.is_shuffle_excluded(track.path)
 
     def replace_with_tracks(
         self, tracks: List[TrackMetadata], start_index: int = -1
@@ -46,6 +61,7 @@ class Playlist(QObject):
             self._current_index = -1
 
         self._original_order = None
+        self._shuffle_hidden_ids.clear()
         if self._shuffled and self._tracks:
             self._enter_shuffle()
         else:
@@ -63,6 +79,7 @@ class Playlist(QObject):
         """Restore a queue snapshot, optionally omitting past occurrences."""
         self._tracks = [copy(track) for track in tracks]
         self._original_order = None
+        self._shuffle_hidden_ids.clear()
         if original_tracks:
             occurrences = defaultdict(deque)
             for track in self._tracks:
@@ -71,10 +88,14 @@ class Playlist(QObject):
             for track in original_tracks:
                 if occurrences[track.path]:
                     self._original_order.append(occurrences[track.path].popleft())
+                elif self._is_track_shuffle_excluded(track):
+                    hidden = copy(track)
+                    self._original_order.append(hidden)
+                    self._shuffle_hidden_ids.add(id(hidden))
         if skip_before > 0:
             self._tracks = self._tracks[skip_before:]
             if self._original_order is not None:
-                remaining_ids = {id(track) for track in self._tracks}
+                remaining_ids = {id(track) for track in self._tracks} | self._shuffle_hidden_ids
                 self._original_order = [
                     track for track in self._original_order if id(track) in remaining_ids
                 ]
@@ -112,6 +133,7 @@ class Playlist(QObject):
     def remove(self, index: int) -> None:
         if 0 <= index < len(self._tracks):
             removed = self._tracks.pop(index)
+            self._shuffle_hidden_ids.discard(id(removed))
             if self._original_order is not None:
                 self._original_order = [t for t in self._original_order if t is not removed]
             if index == self._current_index:
@@ -120,10 +142,54 @@ class Playlist(QObject):
                 self._current_index -= 1
             self.changed.emit()
 
+    def remove_for_shuffle_exclusion(
+        self, paths: Iterable[str]
+    ) -> Tuple[bool, bool, Optional[int]]:
+        """Hide excluded tracks from the active shuffled queue, preserving original order.
+
+        Returns (removed_any, was_current_removed, next_index).
+        """
+        target_keys = {normalize_track_path(path) for path in paths if path}
+        if not target_keys or not self._tracks:
+            return False, False, None
+
+        remove_indices = {
+            i
+            for i, track in enumerate(self._tracks)
+            if normalize_track_path(track.path) in target_keys
+        }
+        if not remove_indices:
+            return False, False, None
+
+        old_current = self._current_index
+        was_current_removed = old_current in remove_indices
+        removed_before = sum(1 for i in remove_indices if i < old_current)
+
+        for i in remove_indices:
+            self._shuffle_hidden_ids.add(id(self._tracks[i]))
+
+        self._tracks = [
+            track for i, track in enumerate(self._tracks) if i not in remove_indices
+        ]
+
+        next_idx: Optional[int] = None
+        if not self._tracks:
+            self._current_index = -1
+        elif was_current_removed:
+            self._current_index = -1
+            candidate = old_current - removed_before
+            next_idx = candidate if candidate < len(self._tracks) else 0
+        elif old_current >= 0:
+            self._current_index = old_current - removed_before
+
+        self.changed.emit()
+        return True, was_current_removed, next_idx
+
     def clear(self) -> None:
         self._tracks.clear()
         self._current_index = -1
         self._original_order = None
+        self._shuffle_hidden_ids.clear()
         self.changed.emit()
 
     def __len__(self) -> int:
@@ -222,8 +288,16 @@ class Playlist(QObject):
         if not self._tracks:
             return
         self._original_order = list(self._tracks)
+        self._shuffle_hidden_ids.clear()
         cur = self.current
-        rest = [t for i, t in enumerate(self._tracks) if i != self._current_index]
+        rest: List[TrackMetadata] = []
+        for i, track in enumerate(self._tracks):
+            if i == self._current_index:
+                continue
+            if self._is_track_shuffle_excluded(track):
+                self._shuffle_hidden_ids.add(id(track))
+            else:
+                rest.append(track)
         random.shuffle(rest)
         if cur is not None:
             self._tracks = [cur] + rest
@@ -235,14 +309,16 @@ class Playlist(QObject):
 
     def _exit_shuffle(self) -> None:
         if not self._original_order:
+            self._shuffle_hidden_ids.clear()
             return
         cur = self.current
-        current_ids = {id(t) for t in self._tracks}
+        keep_ids = {id(t) for t in self._tracks} | self._shuffle_hidden_ids
         original_ids = {id(t) for t in self._original_order}
-        rebuilt = [t for t in self._original_order if id(t) in current_ids]
+        rebuilt = [t for t in self._original_order if id(t) in keep_ids]
         rebuilt += [t for t in self._tracks if id(t) not in original_ids]
         self._tracks = rebuilt
         self._original_order = None
+        self._shuffle_hidden_ids.clear()
         if cur is not None:
             try:
                 self._current_index = next(

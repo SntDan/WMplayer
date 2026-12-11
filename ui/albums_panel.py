@@ -1,5 +1,5 @@
 import os
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QPainter, QPixmap
@@ -60,14 +60,21 @@ class AlbumsPanel(QWidget):
     enqueue_paths = pyqtSignal(list)
     play_next_paths = pyqtSignal(list)
     add_paths_to_playlist = pyqtSignal(list)
+    toggle_shuffle_excluded = pyqtSignal(list)
     back_to_artists_requested = pyqtSignal()
 
     def __init__(
-        self, library: Library, parent: Optional[QWidget] = None, embedded: bool = False
+        self,
+        library: Library,
+        parent: Optional[QWidget] = None,
+        embedded: bool = False,
+        *,
+        is_shuffle_excluded: Optional[Callable[[str], bool]] = None,
     ) -> None:
         super().__init__(parent)
         self._library = library
         self._embedded = embedded
+        self._is_shuffle_excluded = is_shuffle_excluded
         self._filter_artist: Optional[str] = None
         self._current_album: Optional[str] = None
         self._current_artist: Optional[str] = None
@@ -281,11 +288,21 @@ class AlbumsPanel(QWidget):
         menu = ContextMenu(self)
         play_next = menu.addAction(tr("play_next"))
         play_last = menu.addAction(tr("play_last"))
+        excluded = (
+            bool(paths)
+            and self._is_shuffle_excluded is not None
+            and all(self._is_shuffle_excluded(p) for p in paths)
+        )
+        exclude_action = menu.add_right_check_action(
+            tr("exclude_from_shuffle"), excluded
+        )
         action = menu.exec(self.list_tracks.viewport().mapToGlobal(pos))
         if action == play_next:
             self.play_next_paths.emit(paths)
         elif action == play_last:
             self.enqueue_paths.emit(paths)
+        elif action == exclude_action and paths:
+            self.toggle_shuffle_excluded.emit(paths)
 
     def _on_play_all(self) -> None:
         self._play_from_album(0, play_all=True)

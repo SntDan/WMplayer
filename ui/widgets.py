@@ -13,6 +13,7 @@ from PyQt6.QtCore import (
     pyqtSignal,
 )
 from PyQt6.QtGui import (
+    QAction,
     QBrush,
     QColor,
     QImage,
@@ -65,6 +66,7 @@ LUCIDE_STROKE: dict[str, str] = {
         "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z "
         "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"
     ),
+    "check": "M20 6 9 17l-5-5",
 }
 
 LUCIDE_FILL: dict[str, str] = {
@@ -119,14 +121,58 @@ def _draw_lucide_icon(
 
 
 class ContextMenu(QMenu):
+    _CHECK_ICON_PX = 14.0
+    _CHECK_RIGHT_MARGIN = 10.0
+
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
+        self._right_checked: dict[QAction, bool] = {}
         self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setStyleSheet(CONTEXT_MENU_QSS)
         self.ensurePolished()
         # The Windows 11 Qt style adds a shadow that clips at the rounded corners.
         self.setGraphicsEffect(None)
+
+    def add_right_check_action(self, text: str, checked: bool) -> QAction:
+        """Add an action whose checkmark renders on the right side."""
+        if not self._right_checked:
+            self.setStyleSheet(
+                CONTEXT_MENU_QSS + "\nQMenu::item { padding: 6px 32px 6px 10px; }\n"
+            )
+            self.ensurePolished()
+        action = self.addAction(text)
+        state = bool(checked)
+        action.setProperty("right_checked", state)
+        self._right_checked[action] = state
+        return action
+
+    def is_right_checked(self, action: QAction) -> bool:
+        return bool(self._right_checked.get(action, False))
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if not any(self._right_checked.values()):
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        size = self._CHECK_ICON_PX
+        for action, checked in self._right_checked.items():
+            if not checked:
+                continue
+            rect = self.actionGeometry(action)
+            if rect.isEmpty():
+                continue
+            x = rect.right() - self._CHECK_RIGHT_MARGIN - size
+            y = rect.top() + (rect.height() - size) / 2.0
+            _draw_lucide_icon(
+                painter,
+                QRectF(x, y, size, size),
+                LUCIDE_STROKE["check"],
+                Theme.ACCENT,
+                stroke_ratio=2.4 / 24.0,
+            )
+        painter.end()
 
 
 class IconButton(QPushButton):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterable, List
 
 from core import m3u
 
@@ -57,7 +57,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "language": "en",
     "library_folders": [],
     "playlist_locations": [],
+    "shuffle_excluded_paths": [],
 }
+
+
+def normalize_track_path(path: str) -> str:
+    """Return a normalized comparison key for a track path."""
+    return os.path.normcase(os.path.normpath(path)) if path else ""
 
 
 _MISSING = object()
@@ -65,7 +71,10 @@ _MISSING = object()
 
 class Config:
     def __init__(self) -> None:
-        self._data: Dict[str, Any] = dict(DEFAULT_CONFIG)
+        self._data: Dict[str, Any] = {
+            k: list(v) if isinstance(v, list) else v
+            for k, v in DEFAULT_CONFIG.items()
+        }
         self._factory_reset_pending: bool = False
         self.load()
 
@@ -140,3 +149,31 @@ class Config:
                 seen.add(key)
                 result.append(path)
         return result
+
+    def shuffle_excluded_paths(self) -> List[str]:
+        """Return deduplicated track paths excluded from shuffle."""
+        result: List[str] = []
+        seen: set[str] = set()
+        for path in self.get("shuffle_excluded_paths", []) or []:
+            if not isinstance(path, str) or not path:
+                continue
+            key = normalize_track_path(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(path)
+        return result
+
+    def set_shuffle_excluded_paths(self, paths: Iterable[str]) -> None:
+        """Persist deduplicated track paths excluded from shuffle."""
+        result: List[str] = []
+        seen: set[str] = set()
+        for path in paths:
+            if not isinstance(path, str) or not path:
+                continue
+            key = normalize_track_path(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            result.append(path)
+        self.set("shuffle_excluded_paths", result)

@@ -45,6 +45,7 @@ from core.config import (
     QUEUE_ORIGINAL_CACHE_PATH,
     Config,
     default_playlists_dir,
+    normalize_track_path,
 )
 from core.library import Library
 from core.metadata import read_metadata
@@ -359,10 +360,19 @@ class MainWindow(QMainWindow):
         rv.addWidget(self.segmented)
 
         self.stack = QStackedWidget()
-        self.library_panel = LibraryPanel(self._library)
-        self.albums_panel = AlbumsPanel(self._library)
-        self.artists_panel = ArtistsPanel(self._library)
-        self.queue_panel = QueuePanel(self._playlist)
+        excluded_check = self._playlist.is_shuffle_excluded
+        self.library_panel = LibraryPanel(
+            self._library, is_shuffle_excluded=excluded_check
+        )
+        self.albums_panel = AlbumsPanel(
+            self._library, is_shuffle_excluded=excluded_check
+        )
+        self.artists_panel = ArtistsPanel(
+            self._library, is_shuffle_excluded=excluded_check
+        )
+        self.queue_panel = QueuePanel(
+            self._playlist, is_shuffle_excluded=excluded_check
+        )
         self.playlists_panel = PlaylistsPanel(self._store)
         self.lyrics_panel = LyricsPanel()
         self.stack.addWidget(self.library_panel)  # 0
@@ -428,6 +438,9 @@ class MainWindow(QMainWindow):
         self.queue_panel.save_as_playlist_requested.connect(
             self._on_save_queue_as_playlist
         )
+        self.queue_panel.toggle_shuffle_excluded.connect(
+            self._on_toggle_shuffle_excluded
+        )
 
         self.library_panel.play_library_from.connect(self._play_library_from)
         self.library_panel.play_paths_now.connect(self._play_paths_now)
@@ -435,6 +448,9 @@ class MainWindow(QMainWindow):
         self.library_panel.play_next_paths.connect(self._play_next_paths)
         self.library_panel.add_paths_to_playlist.connect(
             self._add_paths_to_some_playlist
+        )
+        self.library_panel.toggle_shuffle_excluded.connect(
+            self._on_toggle_shuffle_excluded
         )
         self.library_panel.open_artist_requested.connect(self._open_artist)
         self.library_panel.open_album_requested.connect(self._open_album)
@@ -446,6 +462,9 @@ class MainWindow(QMainWindow):
         self.albums_panel.add_paths_to_playlist.connect(
             self._add_paths_to_some_playlist
         )
+        self.albums_panel.toggle_shuffle_excluded.connect(
+            self._on_toggle_shuffle_excluded
+        )
 
         self.artists_panel.play_album_requested.connect(self._play_album_now)
         self.artists_panel.play_paths_shuffled.connect(self._play_paths_shuffled_now)
@@ -453,6 +472,9 @@ class MainWindow(QMainWindow):
         self.artists_panel.play_next_paths.connect(self._play_next_paths)
         self.artists_panel.add_paths_to_playlist.connect(
             self._add_paths_to_some_playlist
+        )
+        self.artists_panel.toggle_shuffle_excluded.connect(
+            self._on_toggle_shuffle_excluded
         )
 
         self.playlists_panel.open_playlist.connect(self._on_open_playlist)
@@ -555,6 +577,7 @@ class MainWindow(QMainWindow):
 
     def _restore_state(self) -> None:
         self._engine.set_volume(int(self._config.get("volume", DEFAULT_VOLUME)))
+        self._playlist.set_shuffle_excluded_paths(self._config.shuffle_excluded_paths())
         self._restore_playback_mode()
         self._restore_queue()
         self._restore_view_state()
@@ -850,6 +873,46 @@ class MainWindow(QMainWindow):
             self.player_panel.cover.set_cover(cover)
             self._media_controls.set_cover(cover)
 
+    def _stop_and_clear_current(self) -> None:
+        self._engine.stop()
+        self._engine.preload(None)
+        self.player_panel.set_track(None, -1, 0)
+        self.lyrics_panel.set_lyrics(None)
+        self.player_panel.set_lyrics_available(False)
+
+    def _on_toggle_shuffle_excluded(self, paths: List[str]) -> None:
+        clean_paths = [p for p in paths if p]
+        if not clean_paths:
+            return
+        all_excluded = all(self._playlist.is_shuffle_excluded(p) for p in clean_paths)
+        current_excluded = self._config.shuffle_excluded_paths()
+        target_keys = {normalize_track_path(p) for p in clean_paths}
+        if all_excluded:
+            updated = [
+                p
+                for p in current_excluded
+                if normalize_track_path(p) not in target_keys
+            ]
+        else:
+            updated = current_excluded + clean_paths
+        self._config.set_shuffle_excluded_paths(updated)
+        self._config.save()
+        self._playlist.set_shuffle_excluded_paths(
+            self._config.shuffle_excluded_paths()
+        )
+
+        if not all_excluded and self._playlist.shuffled:
+            was_playing = self._engine.is_playing()
+            removed_any, was_current_removed, next_idx = (
+                self._playlist.remove_for_shuffle_exclusion(clean_paths)
+            )
+            if removed_any and was_current_removed:
+                if next_idx is not None:
+                    self._autoplay_after_load = was_playing
+                    self._playlist.set_current(next_idx)
+                else:
+                    self._stop_and_clear_current()
+
     def _on_remove_track(self, index: int) -> None:
         was_current = index == self._playlist.current_index
         was_playing = self._engine.is_playing()
@@ -860,10 +923,7 @@ class MainWindow(QMainWindow):
                 self._autoplay_after_load = was_playing
                 self._playlist.set_current(next_idx)
             else:
-                self._engine.stop()
-                self.player_panel.set_track(None, -1, 0)
-                self.lyrics_panel.set_lyrics(None)
-                self.player_panel.set_lyrics_available(False)
+                self._stop_and_clear_current()
 
     def _on_clear_queue(self) -> None:
         if len(self._playlist) == 0:
@@ -872,12 +932,8 @@ class MainWindow(QMainWindow):
             self, tr("clear_queue_title"), tr("clear_queue_confirm")
         )
         if ans == QMessageBox.StandardButton.Yes:
-            self._engine.stop()
-            self._engine.preload(None)
             self._playlist.clear()
-            self.player_panel.set_track(None, -1, 0)
-            self.lyrics_panel.set_lyrics(None)
-            self.player_panel.set_lyrics_available(False)
+            self._stop_and_clear_current()
 
     def _on_save_queue_as_playlist(self, name: str) -> None:
         self._save_playlist(name, self._playlist.paths, "readonly_save_msg")
@@ -973,6 +1029,8 @@ class MainWindow(QMainWindow):
         self._playlist.set_shuffled(True)
         if len(self._playlist) > 0:
             self._play_index(0)
+        else:
+            self._stop_and_clear_current()
 
     def _enqueue_paths(self, paths: List[str]) -> None:
         if not paths:
@@ -1043,6 +1101,8 @@ class MainWindow(QMainWindow):
         self._switch_view(self.VIEW_QUEUE)
         if len(self._playlist) > 0:
             self._play_index(0)
+        else:
+            self._stop_and_clear_current()
 
     def _on_rename_playlist(self, old: str, new: str) -> None:
         if not new or old == new:
@@ -1071,11 +1131,14 @@ class MainWindow(QMainWindow):
 
     def _on_settings(self) -> None:
         original_volume = self._engine.get_volume()
-        dlg = SettingsDialog(self._config, self)
+        dlg = SettingsDialog(self._config, self, library=self._library)
         dlg.slider_vol.setValue(original_volume)
         dlg.volume_changed.connect(self._engine.set_volume)
         if dlg.exec():
             dlg.apply_to_config()
+            self._playlist.set_shuffle_excluded_paths(
+                self._config.shuffle_excluded_paths()
+            )
             self._retranslate_ui()
             self._library.set_folders(self._config.library_folders_effective())
             self._store.set_locations(self._config.playlist_locations_effective())

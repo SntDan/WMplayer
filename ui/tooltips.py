@@ -3,10 +3,10 @@
 from math import ceil
 
 from PyQt6 import sip
-from PyQt6.QtCore import QEvent, QObject, QPoint, QPersistentModelIndex, Qt, QTimer
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPersistentModelIndex, QRectF, Qt, QTimer
 from PyQt6.QtGui import (
     QAbstractTextDocumentLayout, QColor, QCursor, QFontMetrics, QPainter, QPalette,
-    QTextDocument, QTextOption,
+    QPen, QTextDocument, QTextOption,
 )
 from PyQt6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QCheckBox, QLabel, QStyle,
@@ -42,11 +42,21 @@ def _widget_text_rect(widget):
 
 
 class _ToolTip(QWidget):
-    def __init__(self, width: int) -> None:
-        super().__init__(None, Qt.WindowType.ToolTip)
+    _BG_COLOR = QColor("#171717")
+    _BORDER_COLOR = QColor("#454545")
+    _RADIUS = 8.0
+    _PAD_X = 12
+    _PAD_Y = 8
+
+    def __init__(self, max_width: int) -> None:
+        super().__init__(
+            None, Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint
+        )
+        self._max_width = max_width
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setFixedWidth(width)
+        self.setGraphicsEffect(None)
         self._document = QTextDocument(self)
         self._document.setDocumentMargin(0)
         option = QTextOption()
@@ -61,32 +71,41 @@ class _ToolTip(QWidget):
         font.setPixelSize(13)
         self._document.setDefaultFont(font)
         self._document.setPlainText(text)
-        self._document.setTextWidth(self.width() - 18)
-        self.setFixedHeight(ceil(self._document.size().height()) + 14)
+        self._document.setTextWidth(-1)
+        ideal = ceil(self._document.idealWidth())
+        max_content_w = self._max_width - 2 * self._PAD_X
+        content_w = min(ideal + 1 if ideal > 0 else 0, max_content_w)
+        width = max(content_w + 2 * self._PAD_X, 2 * self._PAD_X)
+        self._document.setTextWidth(width - 2 * self._PAD_X)
+        height = ceil(self._document.size().height()) + 2 * self._PAD_Y
+        self.setFixedSize(width, height)
         self.update()
 
     def paintEvent(self, event) -> None:  # noqa: N802
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#1F1F1F"))
-        painter.setPen(QColor("#333333"))
-        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
-        painter.translate(9, 7)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        painter.setBrush(self._BG_COLOR)
+        painter.setPen(QPen(self._BORDER_COLOR, 1.0))
+        painter.drawRoundedRect(rect, self._RADIUS, self._RADIUS)
+        painter.translate(self._PAD_X, self._PAD_Y)
         context = QAbstractTextDocumentLayout.PaintContext()
         context.palette.setColor(QPalette.ColorRole.Text, QColor("#FFFFFF"))
         self._document.documentLayout().draw(painter, context)
 
 
 class HoverToolTips(QObject):
-    SHOW_DELAY_MS = 200
+    SHOW_DELAY_MS = 600
     HIDE_DELAY_MS = 200
-    WIDTH = 300
+    MAX_WIDTH = 320
+    WIDTH = MAX_WIDTH
 
     def __init__(self, app: QApplication) -> None:
         super().__init__(app)
         self._source = None
         self._index = None
         self._position = QPoint()
-        self._popup = _ToolTip(self.WIDTH)
+        self._popup = _ToolTip(self.MAX_WIDTH)
         self._show_timer = QTimer(self)
         self._show_timer.setSingleShot(True)
         self._show_timer.setInterval(self.SHOW_DELAY_MS)

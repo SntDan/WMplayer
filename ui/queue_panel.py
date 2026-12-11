@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
@@ -38,10 +38,18 @@ class QueuePanel(QWidget):
     remove_requested = pyqtSignal(int)
     clear_requested = pyqtSignal()
     save_as_playlist_requested = pyqtSignal(str)
+    toggle_shuffle_excluded = pyqtSignal(list)
 
-    def __init__(self, playlist: Playlist, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        playlist: Playlist,
+        parent: Optional[QWidget] = None,
+        *,
+        is_shuffle_excluded: Optional[Callable[[str], bool]] = None,
+    ) -> None:
         super().__init__(parent)
         self._playlist = playlist
+        self._is_shuffle_excluded = is_shuffle_excluded
         self._current_item = None
         self._build_ui()
         self._wire()
@@ -133,15 +141,28 @@ class QueuePanel(QWidget):
         item = self.list.itemAt(pos)
         if item is None:
             return
+        idx = item.data(Qt.ItemDataRole.UserRole)
+        track = self._playlist.get(idx) if isinstance(idx, int) else None
         menu = ContextMenu(self)
         a_play = menu.addAction(tr("play"))
         a_remove = menu.addAction(tr("remove_from_queue"))
+        a_exclude = None
+        if track is not None and track.path:
+            excluded = (
+                self._is_shuffle_excluded(track.path)
+                if self._is_shuffle_excluded is not None
+                else self._playlist.is_shuffle_excluded(track.path)
+            )
+            a_exclude = menu.add_right_check_action(
+                tr("exclude_from_shuffle"), excluded
+            )
         act = menu.exec(self.list.mapToGlobal(pos))
-        idx = item.data(Qt.ItemDataRole.UserRole)
         if act == a_play:
             self.track_double_clicked.emit(idx)
         elif act == a_remove:
             self.remove_requested.emit(idx)
+        elif act is not None and act == a_exclude and track is not None:
+            self.toggle_shuffle_excluded.emit([track.path])
 
     def _delete_selected(self) -> None:
         items = self.list.selectedItems()

@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -29,10 +29,18 @@ class ArtistsPanel(QWidget):
     enqueue_paths = pyqtSignal(list)
     play_next_paths = pyqtSignal(list)
     add_paths_to_playlist = pyqtSignal(list)
+    toggle_shuffle_excluded = pyqtSignal(list)
 
-    def __init__(self, library: Library, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        library: Library,
+        parent: Optional[QWidget] = None,
+        *,
+        is_shuffle_excluded: Optional[Callable[[str], bool]] = None,
+    ) -> None:
         super().__init__(parent)
         self._library = library
+        self._is_shuffle_excluded = is_shuffle_excluded
         self._build_ui()
         self._wire()
         self.refresh()
@@ -64,13 +72,20 @@ class ArtistsPanel(QWidget):
 
         from .albums_panel import AlbumsPanel
 
-        self.albums_subpanel = AlbumsPanel(library=self._library, embedded=True)
+        self.albums_subpanel = AlbumsPanel(
+            library=self._library,
+            embedded=True,
+            is_shuffle_excluded=self._is_shuffle_excluded,
+        )
         self.albums_subpanel.play_album_requested.connect(self.play_album_requested.emit)
         self.albums_subpanel.play_paths_shuffled.connect(self.play_paths_shuffled.emit)
         self.albums_subpanel.enqueue_paths.connect(self.enqueue_paths.emit)
         self.albums_subpanel.play_next_paths.connect(self.play_next_paths.emit)
         self.albums_subpanel.add_paths_to_playlist.connect(
             self.add_paths_to_playlist.emit
+        )
+        self.albums_subpanel.toggle_shuffle_excluded.connect(
+            self.toggle_shuffle_excluded.emit
         )
         self.albums_subpanel.back_to_artists_requested.connect(
             lambda: self.stack.setCurrentIndex(0)

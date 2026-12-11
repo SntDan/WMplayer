@@ -6,7 +6,7 @@ import os
 from typing import List, Optional
 
 from PyQt6.QtCore import QFileSystemWatcher, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -41,8 +41,11 @@ from core.config import (
     default_library_dir,
     default_playlists_dir,
 )
+from core.library import Library
+from core.metadata import TrackMetadata, read_metadata
 from core.thumbnails import THUMB_DIR
 from ui.i18n import language, set_language, tr
+from ui.list_helpers import cover_list, track_item
 from ui.theme import BTN_QSS as _BTN_QSS
 from ui.theme import PRIMARY_BTN_QSS as _PRIMARY_BTN_QSS
 
@@ -142,9 +145,15 @@ def _path_item(
 class SettingsDialog(QDialog):
     volume_changed = pyqtSignal(int)
 
-    def __init__(self, config: Config, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        config: Config,
+        parent: Optional[QWidget] = None,
+        library: Optional[Library] = None,
+    ) -> None:
         super().__init__(parent)
         self._config = config
+        self._library = library
         set_language(str(self._config.get("language", language())))
         self.setWindowTitle(tr("settings"))
         self.setMinimumSize(620, 500)
@@ -152,15 +161,12 @@ class SettingsDialog(QDialog):
 
         layout = QVBoxLayout(self)
 
-        tabs = _SettingsTabs()
-        tabs.addTab(self._build_library_tab(), tr("library"))
-        tabs.addTab(self._build_playlists_tab(), tr("playlists"))
-        tabs.addTab(self._build_general_tab(), tr("general"))
-        layout.addWidget(tabs, 1)
-
-        about = QLabel(tr("about"))
-        about.setObjectName("settingsAbout")
-        about.setWordWrap(True)
+        self.tabs = _SettingsTabs()
+        self.tabs.addTab(self._build_library_tab(), tr("library"))
+        self.tabs.addTab(self._build_playlists_tab(), tr("playlists"))
+        self.tabs.addTab(self._build_playback_tab(), tr("playback"))
+        self.tabs.addTab(self._build_general_tab(), tr("general"))
+        layout.addWidget(self.tabs, 1)
 
         btns = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
@@ -172,7 +178,7 @@ class SettingsDialog(QDialog):
             b.setStyleSheet(_PRIMARY_BTN_QSS)
         footer = QHBoxLayout()
         footer.setContentsMargins(0, 0, 8, 0)
-        footer.addWidget(about, 1)
+        footer.addStretch(1)
         footer.addWidget(btns, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(footer)
 
@@ -287,21 +293,13 @@ class SettingsDialog(QDialog):
         for path in paths:
             self._add_playlist_location_item(path)
 
-    def _build_general_tab(self) -> QWidget:
+    def _build_playback_tab(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
         v.setSpacing(10)
 
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
-
-        self.combo_language = QComboBox()
-        self.combo_language.addItem(tr("language_en"), "en")
-        self.combo_language.addItem(tr("language_zh"), "zh")
-        current_lang = str(self._config.get("language", "en"))
-        idx = self.combo_language.findData(current_lang)
-        self.combo_language.setCurrentIndex(idx if idx >= 0 else 0)
-        form.addRow(tr("language"), self.combo_language)
 
         self.slider_vol = QSlider(Qt.Orientation.Horizontal)
         self.slider_vol.setRange(0, 100)
@@ -330,7 +328,109 @@ class SettingsDialog(QDialog):
         form.addRow(self.chk_album_continuation)
 
         v.addLayout(form)
+
+        line = QFrame()
+        line.setFrameShape(QFrame.Shape.HLine)
+        line.setStyleSheet("color: #333;")
+        v.addWidget(line)
+
+        hdr = QHBoxLayout()
+        lbl_excluded = QLabel(tr("shuffle_excluded_tracks"))
+        lbl_excluded.setStyleSheet("font-weight: bold;")
+        self.lbl_excluded_count = QLabel("")
+        self.lbl_excluded_count.setStyleSheet("color: #9E9E9E;")
+        hdr.addWidget(lbl_excluded)
+        hdr.addStretch(1)
+        hdr.addWidget(self.lbl_excluded_count)
+        v.addLayout(hdr)
+
+        self.lst_shuffle_excluded = cover_list()
+        self.lst_shuffle_excluded.setStyleSheet(
+            f"QListWidget {{ background: #0a0a0a; border: 1px solid #333; "
+            f"border-radius: {_CORNER_RADIUS}px; padding: 2px 1px; }}"
+        )
+        self.lst_shuffle_excluded.setSelectionMode(
+            QListWidget.SelectionMode.ExtendedSelection
+        )
+        self.lst_shuffle_excluded.setMinimumHeight(140)
+        for path in self._config.shuffle_excluded_paths():
+            track = self._track_for_path(path)
+            item = track_item(track, path)
+            item.setToolTip(path)
+            self.lst_shuffle_excluded.addItem(item)
+        v.addWidget(self.lst_shuffle_excluded, 1)
+
+        row = QHBoxLayout()
+        self.btn_exempt = QPushButton(tr("exempt"))
+        self.btn_exempt_all = QPushButton(tr("exempt_all"))
+        for b in (self.btn_exempt, self.btn_exempt_all):
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setStyleSheet(_BTN_QSS)
+            row.addWidget(b)
+        row.addStretch(1)
+        v.addLayout(row)
+
+        self.btn_exempt.clicked.connect(self._exempt_selected)
+        self.btn_exempt_all.clicked.connect(self._exempt_all)
+        self.lst_shuffle_excluded.itemSelectionChanged.connect(
+            self._update_excluded_controls
+        )
+        sc = QShortcut(QKeySequence("Delete"), self.lst_shuffle_excluded)
+        sc.activated.connect(self._exempt_selected)
+        self._update_excluded_controls()
+
+        return w
+
+    def _track_for_path(self, path: str) -> TrackMetadata:
+        if self._library is not None:
+            found = self._library.find_by_path(path)
+            if found is not None:
+                return found
+        if os.path.isfile(path):
+            try:
+                return read_metadata(path, with_cover=False)
+            except Exception:
+                pass
+        return TrackMetadata(path=path, title=os.path.basename(path) or path)
+
+    def _exempt_selected(self) -> None:
+        for item in self.lst_shuffle_excluded.selectedItems():
+            self.lst_shuffle_excluded.takeItem(self.lst_shuffle_excluded.row(item))
+        self._update_excluded_controls()
+
+    def _exempt_all(self) -> None:
+        self.lst_shuffle_excluded.clear()
+        self._update_excluded_controls()
+
+    def _update_excluded_controls(self) -> None:
+        count = self.lst_shuffle_excluded.count()
+        self.lbl_excluded_count.setText(tr("tracks_count", n=count))
+        self.btn_exempt.setEnabled(bool(self.lst_shuffle_excluded.selectedItems()))
+        self.btn_exempt_all.setEnabled(count > 0)
+
+    def _build_general_tab(self) -> QWidget:
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setSpacing(10)
+
+        form = QFormLayout()
+        form.setContentsMargins(0, 0, 0, 0)
+
+        self.combo_language = QComboBox()
+        self.combo_language.addItem(tr("language_en"), "en")
+        self.combo_language.addItem(tr("language_zh"), "zh")
+        current_lang = str(self._config.get("language", "en"))
+        idx = self.combo_language.findData(current_lang)
+        self.combo_language.setCurrentIndex(idx if idx >= 0 else 0)
+        form.addRow(tr("language"), self.combo_language)
+
+        v.addLayout(form)
         v.addStretch(1)
+
+        self.lbl_about = QLabel(tr("about"))
+        self.lbl_about.setObjectName("settingsAbout")
+        self.lbl_about.setWordWrap(True)
+        v.addWidget(self.lbl_about)
 
         line = QFrame()
         line.setFrameShape(QFrame.Shape.HLine)
@@ -376,7 +476,7 @@ class SettingsDialog(QDialog):
             pass
 
         for key, value in DEFAULT_CONFIG.items():
-            self._config.set(key, value)
+            self._config.set(key, list(value) if isinstance(value, list) else value)
         self._config.save()
 
         self._config.mark_factory_reset()
@@ -416,12 +516,19 @@ class SettingsDialog(QDialog):
             if not self.lst_playlist_locs.item(i).data(_ROLE_DEFAULT)
         ]
 
+    def collected_shuffle_excluded_paths(self) -> List[str]:
+        return [
+            self.lst_shuffle_excluded.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(self.lst_shuffle_excluded.count())
+        ]
+
     def apply_to_config(self) -> None:
         self._config.set("library_folders", self.collected_library_folders())
         self._config.set("playlist_locations", self.collected_playlist_locations())
         self._config.set("volume", self.slider_vol.value())
         self._config.set("auto_resume", self.chk_resume.isChecked())
         self._config.set("album_continuation", self.chk_album_continuation.isChecked())
+        self._config.set_shuffle_excluded_paths(self.collected_shuffle_excluded_paths())
         self._config.set("language", self.combo_language.currentData() or "en")
         set_language(str(self._config.get("language", "en")))
         self._config.save()

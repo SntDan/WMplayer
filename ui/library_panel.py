@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import List, Optional
+from typing import Callable, List, Optional
 
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -42,13 +42,21 @@ class LibraryPanel(QWidget):
     enqueue_paths = pyqtSignal(list)
     play_next_paths = pyqtSignal(list)
     add_paths_to_playlist = pyqtSignal(list)
+    toggle_shuffle_excluded = pyqtSignal(list)
     open_artist_requested = pyqtSignal(str)
     open_album_requested = pyqtSignal(str, str)
     rescan_requested = pyqtSignal()
 
-    def __init__(self, library: Library, parent: Optional[QWidget] = None) -> None:
+    def __init__(
+        self,
+        library: Library,
+        parent: Optional[QWidget] = None,
+        *,
+        is_shuffle_excluded: Optional[Callable[[str], bool]] = None,
+    ) -> None:
         super().__init__(parent)
         self._library = library
+        self._is_shuffle_excluded = is_shuffle_excluded
         self._build_ui()
         self._wire()
         self.refresh()
@@ -255,7 +263,8 @@ class LibraryPanel(QWidget):
         kind = item.data(self._ROLE_RESULT_KIND)
         menu = ContextMenu(self)
         a_open = None
-        a_play = a_next = a_enq = a_add = None
+        a_play = a_next = a_enq = a_add = a_exclude = None
+        paths = self._selected_paths() if kind == "song" else []
         if kind == "artist":
             a_open = menu.addAction(tr("open_artist"))
         elif kind == "album":
@@ -265,9 +274,16 @@ class LibraryPanel(QWidget):
             a_next = menu.addAction(tr("play_next"))
             a_enq = menu.addAction(tr("play_last"))
             a_add = menu.addAction(tr("add_to_playlist"))
+            excluded = (
+                bool(paths)
+                and self._is_shuffle_excluded is not None
+                and all(self._is_shuffle_excluded(p) for p in paths)
+            )
+            a_exclude = menu.add_right_check_action(
+                tr("exclude_from_shuffle"), excluded
+            )
         else:
             return
-        paths = self._selected_paths()
         act = menu.exec(self.list.viewport().mapToGlobal(pos))
         if act is None:
             return
@@ -284,6 +300,8 @@ class LibraryPanel(QWidget):
             self.enqueue_paths.emit(paths)
         elif act == a_add:
             self.add_paths_to_playlist.emit(paths)
+        elif act == a_exclude:
+            self.toggle_shuffle_excluded.emit(paths)
 
     def _apply_filter(self, text: str) -> None:
         self._rebuild_results(text)
