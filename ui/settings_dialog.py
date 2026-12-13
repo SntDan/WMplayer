@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from typing import List, Optional
 
-from PyQt6.QtCore import QFileSystemWatcher, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QFileSystemWatcher, QObject, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
@@ -142,6 +142,20 @@ def _path_item(
     return item
 
 
+class _LeftButtonOnlyFilter(QObject):
+    """Ignore non-left mouse clicks on controls that should only respond to left click."""
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802
+        if event.type() in (
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonRelease,
+            QEvent.Type.MouseButtonDblClick,
+        ) and event.button() != Qt.MouseButton.LeftButton:
+            event.ignore()
+            return True
+        return super().eventFilter(watched, event)
+
+
 class SettingsDialog(QDialog):
     volume_changed = pyqtSignal(int)
 
@@ -154,6 +168,7 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self._config = config
         self._library = library
+        self._left_only_filter = _LeftButtonOnlyFilter(self)
         set_language(str(self._config.get("language", language())))
         self.setWindowTitle(tr("settings"))
         self.setMinimumSize(620, 500)
@@ -193,6 +208,7 @@ class SettingsDialog(QDialog):
         v.addWidget(hint)
 
         self.lst_folders = QListWidget()
+        self.lst_folders.viewport().installEventFilter(self._left_only_filter)
         self.lst_folders.addItem(_path_item(default_library_dir(), default=True))
         for f in self._config.get("library_folders", []) or []:
             if f and not self._list_contains(self.lst_folders, f):
@@ -235,6 +251,7 @@ class SettingsDialog(QDialog):
         v.addWidget(hint)
 
         self.lst_playlist_locs = QListWidget()
+        self.lst_playlist_locs.viewport().installEventFilter(self._left_only_filter)
         self._refresh_default_playlists()
         for loc in self._config.get("playlist_locations", []) or []:
             if loc:
@@ -302,6 +319,7 @@ class SettingsDialog(QDialog):
         form.setContentsMargins(0, 0, 0, 0)
 
         self.slider_vol = QSlider(Qt.Orientation.Horizontal)
+        self.slider_vol.installEventFilter(self._left_only_filter)
         self.slider_vol.setRange(0, 100)
         self.slider_vol.setValue(int(self._config.get("volume", DEFAULT_VOLUME)))
         self.lbl_vol = QLabel(f"{self.slider_vol.value()}%")
@@ -417,6 +435,7 @@ class SettingsDialog(QDialog):
         form.setContentsMargins(0, 0, 0, 0)
 
         self.combo_language = QComboBox()
+        self.combo_language.view().viewport().installEventFilter(self._left_only_filter)
         self.combo_language.addItem(tr("language_en"), "en")
         self.combo_language.addItem(tr("language_zh"), "zh")
         current_lang = str(self._config.get("language", "en"))

@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 
 from core.library import Library, album_track_sort_key
 from core.metadata import TrackMetadata
+from core.playlist_store import PlaylistStore
 from core.thumbnails import thumb_path_for
 from ui.i18n import tr
 from ui.list_delegates import (
@@ -28,12 +29,12 @@ from ui.list_helpers import (
     add_list_header,
     connect_debounced_filter,
     cover_list,
+    exec_tracks_context_menu,
     filter_items_by_text,
     suspended_updates,
     track_item,
 )
 from ui.theme import PRIMARY_BTN_QSS
-from ui.widgets import ContextMenu
 
 
 class ElidedLabel(QLabel):
@@ -56,10 +57,13 @@ class ElidedLabel(QLabel):
 
 class AlbumsPanel(QWidget):
     play_album_requested = pyqtSignal(list, int, bool)
+    play_paths_now = pyqtSignal(list)
     play_paths_shuffled = pyqtSignal(list)
     enqueue_paths = pyqtSignal(list)
     play_next_paths = pyqtSignal(list)
     add_paths_to_playlist = pyqtSignal(list)
+    toggle_paths_in_playlist = pyqtSignal(str, list)
+    create_playlist_with_paths = pyqtSignal(list)
     toggle_shuffle_excluded = pyqtSignal(list)
     back_to_artists_requested = pyqtSignal()
 
@@ -70,11 +74,13 @@ class AlbumsPanel(QWidget):
         embedded: bool = False,
         *,
         is_shuffle_excluded: Optional[Callable[[str], bool]] = None,
+        playlist_store: Optional[PlaylistStore] = None,
     ) -> None:
         super().__init__(parent)
         self._library = library
         self._embedded = embedded
         self._is_shuffle_excluded = is_shuffle_excluded
+        self._playlist_store = playlist_store
         self._filter_artist: Optional[str] = None
         self._current_album: Optional[str] = None
         self._current_artist: Optional[str] = None
@@ -131,6 +137,7 @@ class AlbumsPanel(QWidget):
         header.addWidget(self.search_box)
 
         self.list_albums = cover_list()
+        self.list_albums.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         l0.addWidget(self.list_albums)
 
         if self._embedded:
@@ -185,6 +192,7 @@ class AlbumsPanel(QWidget):
             self, self.search_box, self._apply_filter
         )
         self.list_albums.itemClicked.connect(self._on_album_clicked)
+        self.list_albums.customContextMenuRequested.connect(self._on_album_context_menu)
         if self._embedded:
             self.btn_back_group.clicked.connect(self._on_back_to_artists)
             self.btn_shuffle_artist.clicked.connect(self._on_shuffle_artist)
@@ -276,6 +284,28 @@ class AlbumsPanel(QWidget):
     def _on_track_clicked(self, item: QListWidgetItem) -> None:
         self._play_from_album(self.list_tracks.row(item))
 
+    def _on_album_context_menu(self, pos) -> None:
+        item = self.list_albums.itemAt(pos)
+        if item is None:
+            return
+        if not item.isSelected():
+            self.list_albums.setCurrentItem(item)
+        album = item.data(Qt.ItemDataRole.UserRole)
+        paths = [t.path for t in self._albums_tracks.get(album, []) if t.path]
+        exec_tracks_context_menu(
+            self,
+            self.list_albums.viewport().mapToGlobal(pos),
+            paths,
+            playlist_store=self._playlist_store,
+            is_shuffle_excluded=self._is_shuffle_excluded,
+            on_play_now=self.play_paths_now.emit,
+            on_play_next=self.play_next_paths.emit,
+            on_enqueue=self.enqueue_paths.emit,
+            on_toggle_playlist=self.toggle_paths_in_playlist.emit,
+            on_create_playlist=self.create_playlist_with_paths.emit,
+            on_toggle_shuffle_excluded=self.toggle_shuffle_excluded.emit,
+        )
+
     def _on_track_context_menu(self, pos) -> None:
         item = self.list_tracks.itemAt(pos)
         if item is None:
@@ -285,24 +315,19 @@ class AlbumsPanel(QWidget):
         paths = [self.list_tracks.item(i).data(Qt.ItemDataRole.UserRole)
                  for i in range(self.list_tracks.count())
                  if self.list_tracks.item(i).isSelected()]
-        menu = ContextMenu(self)
-        play_next = menu.addAction(tr("play_next"))
-        play_last = menu.addAction(tr("play_last"))
-        excluded = (
-            bool(paths)
-            and self._is_shuffle_excluded is not None
-            and all(self._is_shuffle_excluded(p) for p in paths)
+        exec_tracks_context_menu(
+            self,
+            self.list_tracks.viewport().mapToGlobal(pos),
+            paths,
+            playlist_store=self._playlist_store,
+            is_shuffle_excluded=self._is_shuffle_excluded,
+            on_play_now=self.play_paths_now.emit,
+            on_play_next=self.play_next_paths.emit,
+            on_enqueue=self.enqueue_paths.emit,
+            on_toggle_playlist=self.toggle_paths_in_playlist.emit,
+            on_create_playlist=self.create_playlist_with_paths.emit,
+            on_toggle_shuffle_excluded=self.toggle_shuffle_excluded.emit,
         )
-        exclude_action = menu.add_right_check_action(
-            tr("exclude_from_shuffle"), excluded
-        )
-        action = menu.exec(self.list_tracks.viewport().mapToGlobal(pos))
-        if action == play_next:
-            self.play_next_paths.emit(paths)
-        elif action == play_last:
-            self.enqueue_paths.emit(paths)
-        elif action == exclude_action and paths:
-            self.toggle_shuffle_excluded.emit(paths)
 
     def _on_play_all(self) -> None:
         self._play_from_album(0, play_all=True)

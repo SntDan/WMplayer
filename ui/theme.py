@@ -47,6 +47,16 @@ QMenu::item {
 QMenu::item:selected {
     background-color: #303030;
 }
+QMenu::separator {
+    height: 1px;
+    background: #2C2C2C;
+    margin: 4px 8px;
+}
+QMenu::right-arrow {
+    image: none;
+    width: 0px;
+    height: 0px;
+}
 """
 
 
@@ -153,6 +163,9 @@ QSlider::handle:horizontal:hover {
 
 QDialog {
     background-color: #0a0a0a;
+}
+QInputDialog QLabel, QInputDialog QDialogButtonBox {
+    background-color: transparent;
 }
 QLineEdit, QSpinBox, QComboBox {
     background-color: #1a1a1a;

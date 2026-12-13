@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from core.library import Library, album_track_sort_key
+from core.playlist_store import PlaylistStore
 from core.thumbnails import thumb_path_for
 from ui.i18n import tr
 from ui.list_delegates import (
@@ -30,10 +31,10 @@ from ui.list_helpers import (
     add_list_header,
     connect_debounced_filter,
     cover_list,
+    exec_tracks_context_menu,
     suspended_updates,
 )
 from ui.theme import BTN_QSS as _BTN_QSS
-from ui.widgets import ContextMenu
 
 
 class LibraryPanel(QWidget):
@@ -42,6 +43,8 @@ class LibraryPanel(QWidget):
     enqueue_paths = pyqtSignal(list)
     play_next_paths = pyqtSignal(list)
     add_paths_to_playlist = pyqtSignal(list)
+    toggle_paths_in_playlist = pyqtSignal(str, list)
+    create_playlist_with_paths = pyqtSignal(list)
     toggle_shuffle_excluded = pyqtSignal(list)
     open_artist_requested = pyqtSignal(str)
     open_album_requested = pyqtSignal(str, str)
@@ -53,10 +56,12 @@ class LibraryPanel(QWidget):
         parent: Optional[QWidget] = None,
         *,
         is_shuffle_excluded: Optional[Callable[[str], bool]] = None,
+        playlist_store: Optional[PlaylistStore] = None,
     ) -> None:
         super().__init__(parent)
         self._library = library
         self._is_shuffle_excluded = is_shuffle_excluded
+        self._playlist_store = playlist_store
         self._build_ui()
         self._wire()
         self.refresh()
@@ -115,6 +120,7 @@ class LibraryPanel(QWidget):
 
     _ROLE_RESULT_KIND = Qt.ItemDataRole.UserRole + 10
     _ROLE_ALBUM_ARTIST = Qt.ItemDataRole.UserRole + 11
+    _ROLE_GROUP_PATHS = Qt.ItemDataRole.UserRole + 12
 
     def refresh(self) -> None:
         self.count_label.setText(tr("tracks_count", n=len(self._library.tracks)))
@@ -146,13 +152,14 @@ class LibraryPanel(QWidget):
                     for track in tracks
                 }
             )
-            self._add_result_item(
+            item = self._add_result_item(
                 "artist",
                 artist,
                 tr("album_track_count", albums=album_count, tracks=len(tracks)),
                 tracks[0].path if tracks else "",
                 data=artist,
             )
+            item.setData(self._ROLE_GROUP_PATHS, [t.path for t in tracks if t.path])
 
     def _add_album_rows(self, rows) -> None:
         self._add_header(tr("album_header", n=len(rows)))
@@ -165,6 +172,7 @@ class LibraryPanel(QWidget):
                 data=album,
             )
             item.setData(self._ROLE_ALBUM_ARTIST, artist)
+            item.setData(self._ROLE_GROUP_PATHS, [t.path for t in tracks if t.path])
 
     def _add_song_rows(self, tracks) -> None:
         for t in tracks:
@@ -234,6 +242,23 @@ class LibraryPanel(QWidget):
                 paths.append(p)
         return paths
 
+    def _selected_paths_for_kind(self, kind: str) -> List[str]:
+        if kind == "song":
+            return self._selected_paths()
+        items = self.list.selectedItems() or (
+            [self.list.currentItem()] if self.list.currentItem() else []
+        )
+        paths: List[str] = []
+        seen: set[str] = set()
+        for item in items:
+            if item.data(self._ROLE_RESULT_KIND) != kind:
+                continue
+            for p in item.data(self._ROLE_GROUP_PATHS) or ():
+                if p and p not in seen:
+                    paths.append(p)
+                    seen.add(p)
+        return paths
+
     def _on_double_click(self, item: QListWidgetItem) -> None:
         kind = item.data(self._ROLE_RESULT_KIND)
         if kind == "artist":
@@ -258,50 +283,25 @@ class LibraryPanel(QWidget):
         item = self.list.itemAt(pos)
         if item is None:
             return
+        kind = item.data(self._ROLE_RESULT_KIND)
+        if kind not in ("song", "artist", "album"):
+            return
         if not item.isSelected():
             self.list.setCurrentItem(item)
-        kind = item.data(self._ROLE_RESULT_KIND)
-        menu = ContextMenu(self)
-        a_open = None
-        a_play = a_next = a_enq = a_add = a_exclude = None
-        paths = self._selected_paths() if kind == "song" else []
-        if kind == "artist":
-            a_open = menu.addAction(tr("open_artist"))
-        elif kind == "album":
-            a_open = menu.addAction(tr("open_album"))
-        elif kind == "song":
-            a_play = menu.addAction(tr("play_now"))
-            a_next = menu.addAction(tr("play_next"))
-            a_enq = menu.addAction(tr("play_last"))
-            a_add = menu.addAction(tr("add_to_playlist"))
-            excluded = (
-                bool(paths)
-                and self._is_shuffle_excluded is not None
-                and all(self._is_shuffle_excluded(p) for p in paths)
-            )
-            a_exclude = menu.add_right_check_action(
-                tr("exclude_from_shuffle"), excluded
-            )
-        else:
-            return
-        act = menu.exec(self.list.viewport().mapToGlobal(pos))
-        if act is None:
-            return
-        if act == a_open:
-            self._on_double_click(item)
-            return
-        if not paths:
-            return
-        if act == a_play:
-            self.play_paths_now.emit(paths)
-        elif act == a_next:
-            self.play_next_paths.emit(paths)
-        elif act == a_enq:
-            self.enqueue_paths.emit(paths)
-        elif act == a_add:
-            self.add_paths_to_playlist.emit(paths)
-        elif act == a_exclude:
-            self.toggle_shuffle_excluded.emit(paths)
+        paths = self._selected_paths_for_kind(kind)
+        exec_tracks_context_menu(
+            self,
+            self.list.viewport().mapToGlobal(pos),
+            paths,
+            playlist_store=self._playlist_store,
+            is_shuffle_excluded=self._is_shuffle_excluded,
+            on_play_now=self.play_paths_now.emit,
+            on_play_next=self.play_next_paths.emit,
+            on_enqueue=self.enqueue_paths.emit,
+            on_toggle_playlist=self.toggle_paths_in_playlist.emit,
+            on_create_playlist=self.create_playlist_with_paths.emit,
+            on_toggle_shuffle_excluded=self.toggle_shuffle_excluded.emit,
+        )
 
     def _apply_filter(self, text: str) -> None:
         self._rebuild_results(text)

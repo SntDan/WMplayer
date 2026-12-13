@@ -7,7 +7,6 @@ from typing import Optional
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (
-    QInputDialog,
     QLabel,
     QListWidgetItem,
     QMessageBox,
@@ -21,7 +20,7 @@ from core.thumbnails import thumb_path_for
 from ui.i18n import tr
 from ui.list_delegates import ROLE_SUBTITLE, ROLE_THUMB_PATHS
 from ui.list_helpers import add_list_header, cover_list, suspended_updates
-from ui.widgets import ContextMenu
+from ui.widgets import ContextMenu, StyledInputDialog as QInputDialog
 
 
 class _DirectoryLabel(QLabel):
@@ -122,7 +121,11 @@ class PlaylistsPanel(QWidget):
             self.open_playlist.emit(name)
         elif act == a_rename:
             new, ok = QInputDialog.getText(
-                self, tr("rename"), tr("new_name"), text=name
+                self,
+                "",
+                tr("new_name"),
+                text=name,
+                flags=Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint,
             )
             if ok and new.strip() and new.strip() != name:
                 self.rename_playlist.emit(name, new.strip())

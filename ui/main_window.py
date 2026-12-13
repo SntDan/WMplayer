@@ -24,7 +24,6 @@ from PyQt6.QtWidgets import (
     QButtonGroup,
     QFrame,
     QHBoxLayout,
-    QInputDialog,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -63,6 +62,7 @@ from .playlists_panel import PlaylistsPanel
 from .queue_panel import QueuePanel
 from .settings_dialog import SettingsDialog
 from .theme import GLOBAL_QSS
+from .widgets import StyledInputDialog as QInputDialog
 
 
 class _CoverSignals(QObject):
@@ -362,16 +362,24 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         excluded_check = self._playlist.is_shuffle_excluded
         self.library_panel = LibraryPanel(
-            self._library, is_shuffle_excluded=excluded_check
+            self._library,
+            is_shuffle_excluded=excluded_check,
+            playlist_store=self._store,
         )
         self.albums_panel = AlbumsPanel(
-            self._library, is_shuffle_excluded=excluded_check
+            self._library,
+            is_shuffle_excluded=excluded_check,
+            playlist_store=self._store,
         )
         self.artists_panel = ArtistsPanel(
-            self._library, is_shuffle_excluded=excluded_check
+            self._library,
+            is_shuffle_excluded=excluded_check,
+            playlist_store=self._store,
         )
         self.queue_panel = QueuePanel(
-            self._playlist, is_shuffle_excluded=excluded_check
+            self._playlist,
+            is_shuffle_excluded=excluded_check,
+            playlist_store=self._store,
         )
         self.playlists_panel = PlaylistsPanel(self._store)
         self.lyrics_panel = LyricsPanel()
@@ -438,6 +446,12 @@ class MainWindow(QMainWindow):
         self.queue_panel.save_as_playlist_requested.connect(
             self._on_save_queue_as_playlist
         )
+        self.queue_panel.toggle_paths_in_playlist.connect(
+            self._toggle_paths_in_playlist
+        )
+        self.queue_panel.create_playlist_with_paths.connect(
+            self._create_playlist_with_paths
+        )
         self.queue_panel.toggle_shuffle_excluded.connect(
             self._on_toggle_shuffle_excluded
         )
@@ -449,6 +463,12 @@ class MainWindow(QMainWindow):
         self.library_panel.add_paths_to_playlist.connect(
             self._add_paths_to_some_playlist
         )
+        self.library_panel.toggle_paths_in_playlist.connect(
+            self._toggle_paths_in_playlist
+        )
+        self.library_panel.create_playlist_with_paths.connect(
+            self._create_playlist_with_paths
+        )
         self.library_panel.toggle_shuffle_excluded.connect(
             self._on_toggle_shuffle_excluded
         )
@@ -457,21 +477,35 @@ class MainWindow(QMainWindow):
         self.library_panel.rescan_requested.connect(self._rescan_library)
 
         self.albums_panel.play_album_requested.connect(self._play_album_now)
+        self.albums_panel.play_paths_now.connect(self._play_paths_now)
         self.albums_panel.enqueue_paths.connect(self._enqueue_paths)
         self.albums_panel.play_next_paths.connect(self._play_next_paths)
         self.albums_panel.add_paths_to_playlist.connect(
             self._add_paths_to_some_playlist
+        )
+        self.albums_panel.toggle_paths_in_playlist.connect(
+            self._toggle_paths_in_playlist
+        )
+        self.albums_panel.create_playlist_with_paths.connect(
+            self._create_playlist_with_paths
         )
         self.albums_panel.toggle_shuffle_excluded.connect(
             self._on_toggle_shuffle_excluded
         )
 
         self.artists_panel.play_album_requested.connect(self._play_album_now)
+        self.artists_panel.play_paths_now.connect(self._play_paths_now)
         self.artists_panel.play_paths_shuffled.connect(self._play_paths_shuffled_now)
         self.artists_panel.enqueue_paths.connect(self._enqueue_paths)
         self.artists_panel.play_next_paths.connect(self._play_next_paths)
         self.artists_panel.add_paths_to_playlist.connect(
             self._add_paths_to_some_playlist
+        )
+        self.artists_panel.toggle_paths_in_playlist.connect(
+            self._toggle_paths_in_playlist
+        )
+        self.artists_panel.create_playlist_with_paths.connect(
+            self._create_playlist_with_paths
         )
         self.artists_panel.toggle_shuffle_excluded.connect(
             self._on_toggle_shuffle_excluded
@@ -1044,6 +1078,35 @@ class MainWindow(QMainWindow):
             return
         self._playlist.insert_next(self._tracks_from_paths(paths))
 
+    def _create_playlist_with_paths(self, paths: List[str]) -> None:
+        clean_paths = [p for p in paths if p]
+        if not clean_paths:
+            return
+        name = self._prompt_new_playlist_name()
+        if name is not None:
+            self._save_playlist(name, clean_paths, "readonly_save_msg")
+
+    def _toggle_paths_in_playlist(self, name: str, paths: List[str]) -> None:
+        clean_paths = [p for p in paths if p]
+        if not name or not clean_paths:
+            return
+        existing = self._store.load(name)
+        existing_keys = {normalize_track_path(p) for p in existing if p}
+        target_keys = {normalize_track_path(p) for p in clean_paths}
+        if all(key in existing_keys for key in target_keys):
+            updated = [
+                p for p in existing if normalize_track_path(p) not in target_keys
+            ]
+        else:
+            updated = list(existing)
+            seen = set(existing_keys)
+            for path in clean_paths:
+                key = normalize_track_path(path)
+                if key not in seen:
+                    updated.append(path)
+                    seen.add(key)
+        self._save_playlist(name, updated)
+
     def _add_paths_to_some_playlist(self, paths: List[str]) -> None:
         if not paths:
             return
@@ -1057,11 +1120,12 @@ class MainWindow(QMainWindow):
         new_label = f"<{tr('new_playlist')}>"
         choice, ok = QInputDialog.getItem(
             self,
-            tr("join_playlist"),
+            "",
             tr("select_playlist"),
             [new_label] + names,
             0,
             False,
+            flags=Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint,
         )
         if not ok:
             return
@@ -1073,7 +1137,12 @@ class MainWindow(QMainWindow):
         self._append_paths_to_playlist(choice, paths)
 
     def _prompt_new_playlist_name(self) -> Optional[str]:
-        name, ok = QInputDialog.getText(self, tr("new_playlist"), tr("playlist_name"))
+        name, ok = QInputDialog.getText(
+            self,
+            "",
+            tr("playlist_name"),
+            flags=Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint,
+        )
         if not ok or not name.strip():
             return None
         return name.strip()

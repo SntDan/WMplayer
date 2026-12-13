@@ -122,3 +122,22 @@ class FadingListWidget(QListWidget):
     def moveEvent(self, event) -> None:  # noqa: N802
         super().moveEvent(event)
         self._sync_edges()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        button = event.button()
+        if button == Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        if (
+            button == Qt.MouseButton.RightButton
+            and self.contextMenuPolicy() == Qt.ContextMenuPolicy.CustomContextMenu
+        ):
+            super().mousePressEvent(event)
+            return
+        event.ignore()
+
+    def mouseDoubleClickEvent(self, event) -> None:  # noqa: N802
+        if event.button() != Qt.MouseButton.LeftButton:
+            event.ignore()
+            return
+        super().mouseDoubleClickEvent(event)

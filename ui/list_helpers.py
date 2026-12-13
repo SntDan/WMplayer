@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Callable, Iterator
+from typing import Callable, Iterator, List, Optional, Sequence
 
-from PyQt6.QtCore import QObject, Qt, QTimer
+from PyQt6.QtCore import QObject, QPoint, Qt, QTimer
+from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -16,9 +17,12 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from core.config import normalize_track_path
 from core.metadata import TrackMetadata
+from core.playlist_store import PlaylistStore
 from core.thumbnails import thumb_path_for
 from ui.fading_list import FadingListWidget
+from ui.i18n import tr
 from ui.list_delegates import (
     ROLE_IS_HR,
     ROLE_SUBTITLE,
@@ -26,6 +30,7 @@ from ui.list_delegates import (
     CoverRowDelegate,
 )
 from ui.theme import PAGE_TITLE_QSS
+from ui.widgets import ContextMenu
 
 
 def add_list_header(
@@ -103,3 +108,67 @@ def suspended_updates(widget: QWidget) -> Iterator[None]:
         yield
     finally:
         widget.setUpdatesEnabled(enabled)
+
+
+def populate_playlist_submenu(
+    menu: ContextMenu,
+    paths: Sequence[str],
+    playlist_store: Optional[PlaylistStore],
+) -> tuple[ContextMenu, dict[QAction, str], QAction]:
+    """Attach the cascading 'Add to Playlist' submenu with membership checkmarks."""
+    target_keys = [normalize_track_path(p) for p in paths if p]
+    entries: List[tuple[str, bool]] = []
+    if playlist_store is not None:
+        for name, playlist_paths in playlist_store.iter_playlists():
+            existing_keys = {normalize_track_path(p) for p in playlist_paths if p}
+            checked = bool(target_keys) and all(k in existing_keys for k in target_keys)
+            entries.append((name, checked))
+    return menu.add_playlist_submenu(
+        tr("join_playlist"), entries, tr("new_playlist_ellipsis")
+    )
+
+
+def exec_tracks_context_menu(
+    parent: QWidget,
+    global_pos: QPoint,
+    paths: Sequence[str],
+    *,
+    playlist_store: Optional[PlaylistStore],
+    is_shuffle_excluded: Optional[Callable[[str], bool]],
+    on_play_now: Callable[[List[str]], None],
+    on_play_next: Callable[[List[str]], None],
+    on_enqueue: Callable[[List[str]], None],
+    on_toggle_playlist: Callable[[str, List[str]], None],
+    on_create_playlist: Callable[[List[str]], None],
+    on_toggle_shuffle_excluded: Callable[[List[str]], None],
+) -> None:
+    """Show the unified context menu for songs, albums, and artists."""
+    clean_paths = [p for p in paths if p]
+    if not clean_paths:
+        return
+    menu = ContextMenu(parent)
+    a_play = menu.addAction(tr("play_now"))
+    a_next = menu.addAction(tr("play_next"))
+    a_enq = menu.addAction(tr("play_last"))
+    _, playlist_actions, a_new_playlist = populate_playlist_submenu(
+        menu, clean_paths, playlist_store
+    )
+    excluded = is_shuffle_excluded is not None and all(
+        is_shuffle_excluded(p) for p in clean_paths
+    )
+    a_exclude = menu.add_right_check_action(tr("exclude_from_shuffle"), excluded)
+    act = menu.exec(global_pos)
+    if act is None:
+        return
+    if act == a_play:
+        on_play_now(clean_paths)
+    elif act == a_next:
+        on_play_next(clean_paths)
+    elif act == a_enq:
+        on_enqueue(clean_paths)
+    elif act in playlist_actions:
+        on_toggle_playlist(playlist_actions[act], clean_paths)
+    elif act == a_new_playlist:
+        on_create_playlist(clean_paths)
+    elif act == a_exclude:
+        on_toggle_shuffle_excluded(clean_paths)
