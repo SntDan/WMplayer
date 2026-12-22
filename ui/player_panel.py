@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QPoint, QPointF, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QHBoxLayout,
@@ -63,6 +63,7 @@ class PlayerPanel(QWidget):
     library_clicked = pyqtSignal()
     artist_double_clicked = pyqtSignal()
     album_double_clicked = pyqtSignal()
+    cover_context_menu_requested = pyqtSignal(QPoint)
 
     def __init__(self, parent: Optional[QWidget] = None) -> None:
         super().__init__(parent)
@@ -86,6 +87,8 @@ class PlayerPanel(QWidget):
         outer.setSpacing(0)
 
         self.cover = AlbumCover(self)
+        self.cover.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.cover.customContextMenuRequested.connect(self._on_cover_context_menu)
         outer.addWidget(self.cover, 1)
 
         self._below = QWidget(self)
@@ -310,6 +313,13 @@ class PlayerPanel(QWidget):
     def set_lyrics_available(self, available: bool) -> None:
         """Update the lyrics icon state."""
         self.btn_library.set_enabled_visual(available)
+
+    def _on_cover_context_menu(self, pos: QPoint) -> None:
+        if not self._has_track:
+            return
+        if not self.cover.cover_rect().contains(QPointF(pos)):
+            return
+        self.cover_context_menu_requested.emit(self.cover.mapToGlobal(pos))
 
     def _on_shuffle_clicked(self) -> None:
         self.shuffle_toggle_requested.emit(not self._shuffled)

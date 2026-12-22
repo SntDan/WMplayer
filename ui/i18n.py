@@ -206,7 +206,7 @@ _STRINGS = {
         "playlist_name": "歌单名称:",
         "remove_from_queue": "从队列移除",
         "exclude_from_shuffle": "剔除随机播放",
-        "shuffle_excluded_tracks": "剔除随机播放的曲目",
+        "shuffle_excluded_tracks": "剔除随机播放的项目",
         "exempt": "豁免",
         "exempt_all": "全部豁免",
         "tracks_count": "{n} 首",

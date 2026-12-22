@@ -46,6 +46,7 @@ class LibraryPanel(QWidget):
     toggle_paths_in_playlist = pyqtSignal(str, list)
     create_playlist_with_paths = pyqtSignal(list)
     toggle_shuffle_excluded = pyqtSignal(list)
+    toggle_shuffle_excluded_entries = pyqtSignal(list)
     open_artist_requested = pyqtSignal(str)
     open_album_requested = pyqtSignal(str, str)
     rescan_requested = pyqtSignal()
@@ -259,6 +260,36 @@ class LibraryPanel(QWidget):
                     seen.add(p)
         return paths
 
+    def _selected_exclusion_entries_for_kind(self, kind: str) -> List[dict]:
+        items = self.list.selectedItems() or (
+            [self.list.currentItem()] if self.list.currentItem() else []
+        )
+        entries: List[dict] = []
+        for item in items:
+            if item.data(self._ROLE_RESULT_KIND) != kind:
+                continue
+            group_paths = [p for p in (item.data(self._ROLE_GROUP_PATHS) or ()) if p]
+            if not group_paths:
+                continue
+            if kind == "artist":
+                entries.append(
+                    {
+                        "kind": "artist",
+                        "artist": item.data(Qt.ItemDataRole.UserRole) or "",
+                        "paths": group_paths,
+                    }
+                )
+            elif kind == "album":
+                entries.append(
+                    {
+                        "kind": "album",
+                        "album": item.data(Qt.ItemDataRole.UserRole) or "",
+                        "artist": item.data(self._ROLE_ALBUM_ARTIST) or "",
+                        "paths": group_paths,
+                    }
+                )
+        return entries
+
     def _on_double_click(self, item: QListWidgetItem) -> None:
         kind = item.data(self._ROLE_RESULT_KIND)
         if kind == "artist":
@@ -289,6 +320,13 @@ class LibraryPanel(QWidget):
         if not item.isSelected():
             self.list.setCurrentItem(item)
         paths = self._selected_paths_for_kind(kind)
+        if kind == "song":
+            on_toggle_excluded = self.toggle_shuffle_excluded.emit
+        else:
+            entries = self._selected_exclusion_entries_for_kind(kind)
+            on_toggle_excluded = lambda _paths: self.toggle_shuffle_excluded_entries.emit(
+                entries
+            )
         exec_tracks_context_menu(
             self,
             self.list.viewport().mapToGlobal(pos),
@@ -300,7 +338,7 @@ class LibraryPanel(QWidget):
             on_enqueue=self.enqueue_paths.emit,
             on_toggle_playlist=self.toggle_paths_in_playlist.emit,
             on_create_playlist=self.create_playlist_with_paths.emit,
-            on_toggle_shuffle_excluded=self.toggle_shuffle_excluded.emit,
+            on_toggle_shuffle_excluded=on_toggle_excluded,
         )
 
     def _apply_filter(self, text: str) -> None:

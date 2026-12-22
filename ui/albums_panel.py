@@ -65,6 +65,7 @@ class AlbumsPanel(QWidget):
     toggle_paths_in_playlist = pyqtSignal(str, list)
     create_playlist_with_paths = pyqtSignal(list)
     toggle_shuffle_excluded = pyqtSignal(list)
+    toggle_shuffle_excluded_entries = pyqtSignal(list)
     back_to_artists_requested = pyqtSignal()
 
     def __init__(
@@ -291,7 +292,13 @@ class AlbumsPanel(QWidget):
         if not item.isSelected():
             self.list_albums.setCurrentItem(item)
         album = item.data(Qt.ItemDataRole.UserRole)
-        paths = [t.path for t in self._albums_tracks.get(album, []) if t.path]
+        tracks = self._albums_tracks.get(album, [])
+        paths = [t.path for t in tracks if t.path]
+        artist = (
+            self._filter_artist
+            or ((tracks[0].artist or "").strip() if tracks else "")
+            or tr("unknown_artist")
+        )
         exec_tracks_context_menu(
             self,
             self.list_albums.viewport().mapToGlobal(pos),
@@ -303,7 +310,16 @@ class AlbumsPanel(QWidget):
             on_enqueue=self.enqueue_paths.emit,
             on_toggle_playlist=self.toggle_paths_in_playlist.emit,
             on_create_playlist=self.create_playlist_with_paths.emit,
-            on_toggle_shuffle_excluded=self.toggle_shuffle_excluded.emit,
+            on_toggle_shuffle_excluded=lambda target_paths: self.toggle_shuffle_excluded_entries.emit(
+                [
+                    {
+                        "kind": "album",
+                        "album": album,
+                        "artist": artist,
+                        "paths": target_paths,
+                    }
+                ]
+            ),
         )
 
     def _on_track_context_menu(self, pos) -> None:

@@ -35,6 +35,7 @@ class ArtistsPanel(QWidget):
     toggle_paths_in_playlist = pyqtSignal(str, list)
     create_playlist_with_paths = pyqtSignal(list)
     toggle_shuffle_excluded = pyqtSignal(list)
+    toggle_shuffle_excluded_entries = pyqtSignal(list)
 
     def __init__(
         self,
@@ -103,6 +104,9 @@ class ArtistsPanel(QWidget):
         )
         self.albums_subpanel.toggle_shuffle_excluded.connect(
             self.toggle_shuffle_excluded.emit
+        )
+        self.albums_subpanel.toggle_shuffle_excluded_entries.connect(
+            self.toggle_shuffle_excluded_entries.emit
         )
         self.albums_subpanel.back_to_artists_requested.connect(
             lambda: self.stack.setCurrentIndex(0)
@@ -175,7 +179,9 @@ class ArtistsPanel(QWidget):
             on_enqueue=self.enqueue_paths.emit,
             on_toggle_playlist=self.toggle_paths_in_playlist.emit,
             on_create_playlist=self.create_playlist_with_paths.emit,
-            on_toggle_shuffle_excluded=self.toggle_shuffle_excluded.emit,
+            on_toggle_shuffle_excluded=lambda target_paths: self.toggle_shuffle_excluded_entries.emit(
+                [{"kind": "artist", "artist": artist, "paths": target_paths}]
+            ),
         )
 
     def retranslate(self) -> None:

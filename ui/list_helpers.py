@@ -172,3 +172,37 @@ def exec_tracks_context_menu(
         on_create_playlist(clean_paths)
     elif act == a_exclude:
         on_toggle_shuffle_excluded(clean_paths)
+
+
+def exec_cover_context_menu(
+    parent: QWidget,
+    global_pos: QPoint,
+    paths: Sequence[str],
+    *,
+    playlist_store: Optional[PlaylistStore],
+    is_shuffle_excluded: Optional[Callable[[str], bool]],
+    on_toggle_playlist: Callable[[str, List[str]], None],
+    on_create_playlist: Callable[[List[str]], None],
+    on_toggle_shuffle_excluded: Callable[[List[str]], None],
+) -> None:
+    """Show the playback-cover context menu with playlist and shuffle-exclusion actions."""
+    clean_paths = [p for p in paths if p]
+    if not clean_paths:
+        return
+    menu = ContextMenu(parent)
+    _, playlist_actions, a_new_playlist = populate_playlist_submenu(
+        menu, clean_paths, playlist_store
+    )
+    excluded = is_shuffle_excluded is not None and all(
+        is_shuffle_excluded(p) for p in clean_paths
+    )
+    a_exclude = menu.add_right_check_action(tr("exclude_from_shuffle"), excluded)
+    act = menu.exec(global_pos)
+    if act is None:
+        return
+    if act in playlist_actions:
+        on_toggle_playlist(playlist_actions[act], clean_paths)
+    elif act == a_new_playlist:
+        on_create_playlist(clean_paths)
+    elif act == a_exclude:
+        on_toggle_shuffle_excluded(clean_paths)

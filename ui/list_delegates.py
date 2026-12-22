@@ -43,7 +43,8 @@ class CoverRowDelegate(QStyledItemDelegate):
 
     def sizeHint(self, option: QStyleOptionViewItem, index) -> QSize:  # noqa: N802
         if bool(index.data(ROLE_SECTION_HEADER)):
-            return QSize(option.rect.width() if option.rect.width() > 0 else 200, 42)
+            height = 30 if index.row() == 0 else 42
+            return QSize(option.rect.width() if option.rect.width() > 0 else 200, height)
         return QSize(
             option.rect.width() if option.rect.width() > 0 else 200, self.ROW_H
         )
@@ -61,6 +62,7 @@ class CoverRowDelegate(QStyledItemDelegate):
                 rect,
                 index.data(Qt.ItemDataRole.DisplayRole) or "",
                 option.font,
+                first=(index.row() == 0),
             )
             painter.restore()
             return
@@ -151,7 +153,13 @@ class CoverRowDelegate(QStyledItemDelegate):
 
     @classmethod
     def _paint_section_header(
-        cls, painter: QPainter, rect: QRect, text: str, base_font: QFont
+        cls,
+        painter: QPainter,
+        rect: QRect,
+        text: str,
+        base_font: QFont,
+        *,
+        first: bool = False,
     ) -> None:
         painter.fillRect(rect, QColor("#000000"))
         f = QFont(base_font)
@@ -159,12 +167,13 @@ class CoverRowDelegate(QStyledItemDelegate):
         f.setBold(True)
         painter.setFont(f)
         painter.setPen(QColor("#FFFFFF"))
-        text_rect = QRect(rect.left(), rect.top() + 8, rect.width(), rect.height() - 12)
-        painter.drawText(
-            text_rect,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            str(text),
-        )
+        if first:
+            text_rect = QRect(rect.left(), rect.top(), rect.width(), rect.height() - 4)
+            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop
+        else:
+            text_rect = QRect(rect.left(), rect.top() + 8, rect.width(), rect.height() - 12)
+            align = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        painter.drawText(text_rect, align, str(text))
         painter.setPen(_SEPARATOR_COLOR)
         painter.drawLine(rect.left(), rect.bottom(), rect.right(), rect.bottom())
 

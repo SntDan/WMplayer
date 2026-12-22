@@ -532,20 +532,26 @@ class AlbumCover(QWidget):
     def heightForWidth(self, w: int) -> int:  # noqa: N802
         return w
 
-    def paintEvent(self, _e) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    def cover_rect(self) -> QRectF:
         rect = self.rect()
         base_side = min(rect.width(), rect.height())
         side = int(base_side * 0.97)
         x = (rect.width() - side) // 2
         y = x if rect.height() >= rect.width() else (rect.height() - side) // 2
-        target = QRectF(x, y, side, side)
+        return QRectF(x, y, side, side)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        target = self.cover_rect()
+        x = int(target.x())
+        y = int(target.y())
+        side = int(target.width())
         if self._pixmap and not self._pixmap.isNull():
             scaled = self._pixmap.scaled(
-                int(side),
-                int(side),
+                side,
+                side,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )

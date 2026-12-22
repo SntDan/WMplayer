@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from PyQt6.QtCore import QEvent, QFileSystemWatcher, QObject, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
@@ -40,18 +40,27 @@ from core.config import (
     Config,
     default_library_dir,
     default_playlists_dir,
+    normalize_track_path,
 )
-from core.library import Library
+from core.library import Library, album_track_sort_key
 from core.metadata import TrackMetadata, read_metadata
-from core.thumbnails import THUMB_DIR
+from core.thumbnails import THUMB_DIR, thumb_path_for
 from ui.i18n import language, set_language, tr
-from ui.list_helpers import cover_list, track_item
+from ui.list_delegates import (
+    ROLE_IS_HR,
+    ROLE_SECTION_HEADER,
+    ROLE_SUBTITLE,
+    ROLE_THUMB_PATH,
+)
+from ui.list_helpers import cover_list, suspended_updates, track_item
 from ui.theme import BTN_QSS as _BTN_QSS
 from ui.theme import PRIMARY_BTN_QSS as _PRIMARY_BTN_QSS
 
 _CORNER_RADIUS = 4
 _TAB_GAP = 2
 _ROLE_DEFAULT = Qt.ItemDataRole.UserRole + 1
+_ROLE_EXCLUDED_KIND = Qt.ItemDataRole.UserRole + 10
+_ROLE_EXCLUDED_ITEM_ID = Qt.ItemDataRole.UserRole + 11
 
 _SETTINGS_QSS = f"""
 QTabWidget, QTabBar, QLabel#settingsAbout {{
@@ -131,6 +140,17 @@ class _SettingsTabs(QTabWidget):
         painter.drawPath(path)
 
 
+def _excluded_song_sort_key(track: TrackMetadata) -> tuple:
+    disc, number, title = album_track_sort_key(track)
+    return (
+        (track.artist or "").lower(),
+        (track.album or "").lower(),
+        disc,
+        number,
+        title.lower(),
+    )
+
+
 def _path_item(
     path: str, *, default: bool = False, show_default: bool = True
 ) -> QListWidgetItem:
@@ -177,9 +197,9 @@ class SettingsDialog(QDialog):
         layout = QVBoxLayout(self)
 
         self.tabs = _SettingsTabs()
+        self.tabs.addTab(self._build_playback_tab(), tr("playback"))
         self.tabs.addTab(self._build_library_tab(), tr("library"))
         self.tabs.addTab(self._build_playlists_tab(), tr("playlists"))
-        self.tabs.addTab(self._build_playback_tab(), tr("playback"))
         self.tabs.addTab(self._build_general_tab(), tr("general"))
         layout.addWidget(self.tabs, 1)
 
@@ -355,27 +375,22 @@ class SettingsDialog(QDialog):
         hdr = QHBoxLayout()
         lbl_excluded = QLabel(tr("shuffle_excluded_tracks"))
         lbl_excluded.setStyleSheet("font-weight: bold;")
-        self.lbl_excluded_count = QLabel("")
-        self.lbl_excluded_count.setStyleSheet("color: #9E9E9E;")
         hdr.addWidget(lbl_excluded)
         hdr.addStretch(1)
-        hdr.addWidget(self.lbl_excluded_count)
         v.addLayout(hdr)
 
-        self.lst_shuffle_excluded = cover_list()
+        self._excluded_items: List[Dict[str, Any]] = self._config.shuffle_excluded_items()
+        self.lst_shuffle_excluded = cover_list(uniform_sizes=False)
+        self.lst_shuffle_excluded.setFrameShape(QFrame.Shape.NoFrame)
         self.lst_shuffle_excluded.setStyleSheet(
-            f"QListWidget {{ background: #0a0a0a; border: 1px solid #333; "
-            f"border-radius: {_CORNER_RADIUS}px; padding: 2px 1px; }}"
+            "QListWidget { background: #000000; border: none; border-radius: 0; "
+            "padding: 4px 1px; }"
         )
         self.lst_shuffle_excluded.setSelectionMode(
             QListWidget.SelectionMode.ExtendedSelection
         )
         self.lst_shuffle_excluded.setMinimumHeight(140)
-        for path in self._config.shuffle_excluded_paths():
-            track = self._track_for_path(path)
-            item = track_item(track, path)
-            item.setToolTip(path)
-            self.lst_shuffle_excluded.addItem(item)
+        self._rebuild_excluded_list()
         v.addWidget(self.lst_shuffle_excluded, 1)
 
         row = QHBoxLayout()
@@ -399,6 +414,108 @@ class SettingsDialog(QDialog):
 
         return w
 
+    def _rebuild_excluded_list(self) -> None:
+        artist_rows, album_rows, song_rows = self._group_excluded_items()
+        with suspended_updates(self.lst_shuffle_excluded):
+            self.lst_shuffle_excluded.clear()
+            if artist_rows:
+                self._add_excluded_header(tr("artist_header", n=len(artist_rows)))
+                for entry_idx, artist, album_count, tracks in artist_rows:
+                    item = QListWidgetItem(artist)
+                    item.setData(Qt.ItemDataRole.UserRole, artist)
+                    item.setData(_ROLE_EXCLUDED_KIND, "artist")
+                    item.setData(_ROLE_EXCLUDED_ITEM_ID, entry_idx)
+                    item.setData(
+                        ROLE_THUMB_PATH,
+                        thumb_path_for(tracks[0].path) if tracks else "",
+                    )
+                    item.setData(
+                        ROLE_SUBTITLE,
+                        tr("album_track_count", albums=album_count, tracks=len(tracks)),
+                    )
+                    self.lst_shuffle_excluded.addItem(item)
+            if album_rows:
+                self._add_excluded_header(tr("album_header", n=len(album_rows)))
+                for entry_idx, album, artist, tracks in album_rows:
+                    item = QListWidgetItem(album)
+                    item.setData(Qt.ItemDataRole.UserRole, album)
+                    item.setData(_ROLE_EXCLUDED_KIND, "album")
+                    item.setData(_ROLE_EXCLUDED_ITEM_ID, entry_idx)
+                    item.setData(
+                        ROLE_THUMB_PATH,
+                        thumb_path_for(tracks[0].path) if tracks else "",
+                    )
+                    item.setData(
+                        ROLE_SUBTITLE,
+                        tr("artist_track_count", artist=artist, tracks=len(tracks)),
+                    )
+                    item.setData(ROLE_IS_HR, all(t.is_high_res() for t in tracks))
+                    self.lst_shuffle_excluded.addItem(item)
+            if song_rows:
+                self._add_excluded_header(tr("song_header", n=len(song_rows)))
+                for entry_idx, track, path in song_rows:
+                    item = track_item(track, path)
+                    item.setData(
+                        ROLE_SUBTITLE,
+                        f"{track.artist or ''} - {track.album or ''}".strip(" -"),
+                    )
+                    item.setData(_ROLE_EXCLUDED_KIND, "song")
+                    item.setData(_ROLE_EXCLUDED_ITEM_ID, entry_idx)
+                    item.setToolTip(path)
+                    self.lst_shuffle_excluded.addItem(item)
+
+    def _add_excluded_header(self, text: str) -> None:
+        item = QListWidgetItem(text)
+        item.setFlags(Qt.ItemFlag.NoItemFlags)
+        item.setData(ROLE_SECTION_HEADER, True)
+        self.lst_shuffle_excluded.addItem(item)
+
+    def _group_excluded_items(self):
+        unknown_artist = tr("unknown_artist")
+        unknown_album = tr("unknown_album")
+        artist_rows = []
+        album_rows = []
+        song_rows = []
+
+        for idx, entry in enumerate(self._excluded_items):
+            kind = entry.get("kind")
+            paths = list(entry.get("paths") or ())
+            if not paths:
+                continue
+            if kind == "artist":
+                artist = str(entry.get("artist") or "").strip() or unknown_artist
+                tracks = sorted(
+                    (self._track_for_path(p) for p in paths),
+                    key=lambda t: (t.album or "", *album_track_sort_key(t)),
+                )
+                album_count = len(
+                    {
+                        (t.album or unknown_album).strip() or unknown_album
+                        for t in tracks
+                    }
+                )
+                artist_rows.append((idx, artist, album_count, tracks))
+            elif kind == "album":
+                album = str(entry.get("album") or "").strip() or unknown_album
+                tracks = sorted(
+                    (self._track_for_path(p) for p in paths),
+                    key=album_track_sort_key,
+                )
+                artist = (
+                    str(entry.get("artist") or "").strip()
+                    or ((tracks[0].artist or "").strip() if tracks else "")
+                    or unknown_artist
+                )
+                album_rows.append((idx, album, artist, tracks))
+            else:
+                path = str(entry.get("path") or paths[0])
+                song_rows.append((idx, self._track_for_path(path), path))
+
+        artist_rows.sort(key=lambda row: row[1].lower())
+        album_rows.sort(key=lambda row: (row[1].lower(), row[2].lower()))
+        song_rows.sort(key=lambda row: _excluded_song_sort_key(row[1]))
+        return artist_rows, album_rows, song_rows
+
     def _track_for_path(self, path: str) -> TrackMetadata:
         if self._library is not None:
             found = self._library.find_by_path(path)
@@ -412,19 +529,29 @@ class SettingsDialog(QDialog):
         return TrackMetadata(path=path, title=os.path.basename(path) or path)
 
     def _exempt_selected(self) -> None:
-        for item in self.lst_shuffle_excluded.selectedItems():
-            self.lst_shuffle_excluded.takeItem(self.lst_shuffle_excluded.row(item))
+        remove_ids = {
+            item.data(_ROLE_EXCLUDED_ITEM_ID)
+            for item in self.lst_shuffle_excluded.selectedItems()
+            if isinstance(item.data(_ROLE_EXCLUDED_ITEM_ID), int)
+        }
+        if not remove_ids:
+            return
+        self._excluded_items = [
+            entry
+            for idx, entry in enumerate(self._excluded_items)
+            if idx not in remove_ids
+        ]
+        self._rebuild_excluded_list()
         self._update_excluded_controls()
 
     def _exempt_all(self) -> None:
-        self.lst_shuffle_excluded.clear()
+        self._excluded_items.clear()
+        self._rebuild_excluded_list()
         self._update_excluded_controls()
 
     def _update_excluded_controls(self) -> None:
-        count = self.lst_shuffle_excluded.count()
-        self.lbl_excluded_count.setText(tr("tracks_count", n=count))
         self.btn_exempt.setEnabled(bool(self.lst_shuffle_excluded.selectedItems()))
-        self.btn_exempt_all.setEnabled(count > 0)
+        self.btn_exempt_all.setEnabled(bool(self._excluded_items))
 
     def _build_general_tab(self) -> QWidget:
         w = QWidget()
@@ -536,10 +663,15 @@ class SettingsDialog(QDialog):
         ]
 
     def collected_shuffle_excluded_paths(self) -> List[str]:
-        return [
-            self.lst_shuffle_excluded.item(i).data(Qt.ItemDataRole.UserRole)
-            for i in range(self.lst_shuffle_excluded.count())
-        ]
+        result: List[str] = []
+        seen: set[str] = set()
+        for entry in self._excluded_items:
+            for path in entry.get("paths") or ():
+                key = normalize_track_path(path)
+                if key and key not in seen:
+                    seen.add(key)
+                    result.append(path)
+        return result
 
     def apply_to_config(self) -> None:
         self._config.set("library_folders", self.collected_library_folders())
@@ -547,7 +679,7 @@ class SettingsDialog(QDialog):
         self._config.set("volume", self.slider_vol.value())
         self._config.set("auto_resume", self.chk_resume.isChecked())
         self._config.set("album_continuation", self.chk_album_continuation.isChecked())
-        self._config.set_shuffle_excluded_paths(self.collected_shuffle_excluded_paths())
+        self._config.set_shuffle_excluded_items(self._excluded_items)
         self._config.set("language", self.combo_language.currentData() or "en")
         set_language(str(self._config.get("language", "en")))
         self._config.save()

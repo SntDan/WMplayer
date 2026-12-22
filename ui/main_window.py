@@ -11,6 +11,7 @@ from PyQt6.QtCore import (
     QEasingCurve,
     QEvent,
     QObject,
+    QPoint,
     QRunnable,
     QSize,
     Qt,
@@ -56,6 +57,7 @@ from .albums_panel import AlbumsPanel
 from .artists_panel import ArtistsPanel
 from .i18n import set_language, tr
 from .library_panel import LibraryPanel
+from .list_helpers import exec_cover_context_menu
 from .lyrics_panel import LyricsPanel
 from .player_panel import PlayerPanel
 from .playlists_panel import PlaylistsPanel
@@ -419,6 +421,7 @@ class MainWindow(QMainWindow):
         pp.settings_clicked.connect(self._on_settings)
         pp.artist_double_clicked.connect(self._on_player_artist_double_clicked)
         pp.album_double_clicked.connect(self._on_player_album_double_clicked)
+        pp.cover_context_menu_requested.connect(self._on_player_cover_context_menu)
         self._engine.position_changed.connect(self.player_panel.set_position)
         self._engine.position_changed.connect(self.lyrics_panel.update_position)
         self._engine.duration_changed.connect(self._on_duration_changed)
@@ -472,6 +475,9 @@ class MainWindow(QMainWindow):
         self.library_panel.toggle_shuffle_excluded.connect(
             self._on_toggle_shuffle_excluded
         )
+        self.library_panel.toggle_shuffle_excluded_entries.connect(
+            self._on_toggle_shuffle_excluded_entries
+        )
         self.library_panel.open_artist_requested.connect(self._open_artist)
         self.library_panel.open_album_requested.connect(self._open_album)
         self.library_panel.rescan_requested.connect(self._rescan_library)
@@ -492,6 +498,9 @@ class MainWindow(QMainWindow):
         self.albums_panel.toggle_shuffle_excluded.connect(
             self._on_toggle_shuffle_excluded
         )
+        self.albums_panel.toggle_shuffle_excluded_entries.connect(
+            self._on_toggle_shuffle_excluded_entries
+        )
 
         self.artists_panel.play_album_requested.connect(self._play_album_now)
         self.artists_panel.play_paths_now.connect(self._play_paths_now)
@@ -509,6 +518,9 @@ class MainWindow(QMainWindow):
         )
         self.artists_panel.toggle_shuffle_excluded.connect(
             self._on_toggle_shuffle_excluded
+        )
+        self.artists_panel.toggle_shuffle_excluded_entries.connect(
+            self._on_toggle_shuffle_excluded_entries
         )
 
         self.playlists_panel.open_playlist.connect(self._on_open_playlist)
@@ -579,6 +591,21 @@ class MainWindow(QMainWindow):
         track = self._playlist.current
         if track and track.album:
             self._open_album(track.album, track.artist)
+
+    def _on_player_cover_context_menu(self, global_pos: QPoint) -> None:
+        track = self._playlist.current
+        if track is None or not track.path:
+            return
+        exec_cover_context_menu(
+            self.player_panel,
+            global_pos,
+            [track.path],
+            playlist_store=self._store,
+            is_shuffle_excluded=self._playlist.is_shuffle_excluded,
+            on_toggle_playlist=self._toggle_paths_in_playlist,
+            on_create_playlist=self._create_playlist_with_paths,
+            on_toggle_shuffle_excluded=self._on_toggle_shuffle_excluded,
+        )
 
     def _open_artist(self, artist: str) -> None:
         self._switch_view(self.VIEW_ARTISTS)
@@ -916,21 +943,31 @@ class MainWindow(QMainWindow):
         self.player_panel.set_lyrics_available(False)
 
     def _on_toggle_shuffle_excluded(self, paths: List[str]) -> None:
-        clean_paths = [p for p in paths if p]
+        entries = [
+            {"kind": "song", "path": p, "paths": [p]}
+            for p in paths
+            if p
+        ]
+        self._on_toggle_shuffle_excluded_entries(entries)
+
+    def _on_toggle_shuffle_excluded_entries(self, entries: List[dict]) -> None:
+        clean_paths: List[str] = []
+        seen_keys: set[str] = set()
+        for entry in entries:
+            for p in entry.get("paths") or ():
+                if not p:
+                    continue
+                key = normalize_track_path(p)
+                if key and key not in seen_keys:
+                    seen_keys.add(key)
+                    clean_paths.append(p)
         if not clean_paths:
             return
         all_excluded = all(self._playlist.is_shuffle_excluded(p) for p in clean_paths)
-        current_excluded = self._config.shuffle_excluded_paths()
-        target_keys = {normalize_track_path(p) for p in clean_paths}
         if all_excluded:
-            updated = [
-                p
-                for p in current_excluded
-                if normalize_track_path(p) not in target_keys
-            ]
+            self._config.remove_shuffle_excluded_paths(clean_paths)
         else:
-            updated = current_excluded + clean_paths
-        self._config.set_shuffle_excluded_paths(updated)
+            self._config.add_shuffle_excluded_entries(entries)
         self._config.save()
         self._playlist.set_shuffle_excluded_paths(
             self._config.shuffle_excluded_paths()
