@@ -9,8 +9,6 @@ __pycache__/
 htmlcov/
 
 # Tests
-/tests/*
-!/tests/test_session_restore.py
 /test/
 
 # Local development and generated builds
@@ -22,4 +20,4 @@ venv/
 /dist/
 *.egg-info/
 /mpv/
-/tests
+/target/
