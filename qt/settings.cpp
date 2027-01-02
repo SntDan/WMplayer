@@ -94,12 +94,23 @@ void Window::settings() {
     auto heading = new QLabel(tx("shuffle_excluded_tracks"));
     heading->setStyleSheet("font-weight:bold;");
     play->addWidget(heading);
+    auto exclusionsBox = new QFrame;
+    exclusionsBox->setObjectName("exclusionsBox");
+    exclusionsBox->setStyleSheet(
+        "QFrame#exclusionsBox{background:#000;border:1px solid #333;border-radius:4px;}");
+    auto exclusionsLayout = new QVBoxLayout(exclusionsBox);
+    exclusionsLayout->setContentsMargins(8, 7, 4, 7);
+    exclusionsLayout->setSpacing(0);
     auto exclusions = new List;
-    exclusions->setItemDelegate(new Rows(exclusions));
+    exclusions->setItemDelegate(new Rows(exclusions, true));
     exclusions->setSelectionMode(QListWidget::ExtendedSelection);
+    exclusions->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    exclusions->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    exclusions->setMouseTracking(true);
     exclusions->setStyleSheet(
-        "QListWidget{background:#000;border:none;border-radius:0;padding:4px 1px;}");
-    play->addWidget(exclusions, 1);
+        "QListWidget{background:#000;border:none;border-radius:0;padding:0;}");
+    exclusionsLayout->addWidget(exclusions);
+    play->addWidget(exclusionsBox, 1);
     auto bar = new QHBoxLayout;
     play->addLayout(bar);
     auto one = button("exempt", bar), all = button("exempt_all", bar);

@@ -177,7 +177,7 @@ int exercise(Window &w, int full) {
             QTest::qWait(230);
             w.grab().save(root + (i == 1 ? "/artist.png" : "/album.png"));
             check(i == 1 ? "artistDetail" : "albumDetail", list->count() == (i == 1 ? 3 : 10));
-            click(w.pages[i].buttons["back"]);
+            click(w.left->btn["back"]);
         }
         click(w.tabs[5]);
         QTest::qWait(250);

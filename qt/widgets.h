@@ -70,6 +70,25 @@ struct Icon : QPushButton {
             &p, QRectF((width() - s) / 2, (height() - s) / 2 + (name == "library" ? 14 : 0), s, s));
     }
 };
+struct ShuffleButton : QPushButton {
+    ShuffleButton() {
+        setCursor(Qt::PointingHandCursor);
+        setStyleSheet("QPushButton{background:#1a1a1a;border:1px solid #333;border-radius:4px;}"
+                      "QPushButton:hover{background:#2a2a2a;border-color:#E63946;}");
+    }
+    void paintEvent(QPaintEvent *e) override {
+        QPushButton::paintEvent(e);
+        static QSvgRenderer svg(("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" "
+                                 "fill=\"none\" stroke=\"#FFFFFF\" stroke-width=\"2.20\" "
+                                 "stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"" +
+                                 object(icons)["shuffle"].toString() + "\"/></svg>")
+                                    .toUtf8());
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        double s = 15.0;
+        svg.render(&p, QRectF((width() - s) / 2.0, (height() - s) / 2.0, s, s));
+    }
+};
 struct Seek : QWidget {
     int pos = 0, dur = 0;
     std::function<void(int)> jump;
@@ -253,16 +272,20 @@ struct Player : QWidget {
         btn["play"]->move(m - 33, y + 153);
         btn["next"]->move(m + 45, y + 161);
         btn["repeat"]->move(w - 56, y + 171);
-        btn["back"]->move(24, y + 239);
+        btn["settings"]->move(24, y + 239);
         btn["folder"]->move(m - 15, y + 239);
-        btn["settings"]->move(w - 56, y + 239);
+        btn["back"]->move(w - 56, y + 239);
     }
 };
 enum Roles { PathsRole = Qt::UserRole, Subtitle, Playing, HighRes, Heading, Kind, File, Position };
 struct Rows : QStyledItemDelegate {
-    using QStyledItemDelegate::QStyledItemDelegate;
+    bool compactHeading = false;
+    explicit Rows(QObject *parent = nullptr, bool compact = false)
+        : QStyledItemDelegate(parent), compactHeading(compact) {}
     QSize sizeHint(const QStyleOptionViewItem &, const QModelIndex &i) const override {
-        return QSize(200, i.data(Heading).toBool() ? (i.row() ? 42 : 30) : 52);
+        if (!i.data(Heading).toBool())
+            return QSize(200, 52);
+        return QSize(200, compactHeading ? (i.row() ? 34 : 26) : (i.row() ? 42 : 30));
     }
     void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override {
         p->save();
@@ -274,7 +297,8 @@ struct Rows : QStyledItemDelegate {
         int pt = f.pointSize() > 0 ? f.pointSize() : qMax(8, qRound(f.pixelSize() / 1.333));
         if (i.data(Heading).toBool()) {
             f.setBold(true);
-            f.setPointSize(pt + 3);
+            if (!compactHeading)
+                f.setPointSize(pt + 3);
             p->setFont(f);
             p->setPen(Qt::white);
             p->drawText(r.adjusted(0, i.row() ? 8 : 0, 0, -4),

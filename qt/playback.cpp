@@ -15,7 +15,21 @@ void Window::wire() {
         display();
         prepare();
     });
-    on("back", [this] { view(3); });
+    on("back", [this] {
+        if (stack->currentIndex() == 1 && !artist.isEmpty()) {
+            artist.clear();
+            refresh(1);
+        } else if (stack->currentIndex() == 2 && !album.isEmpty()) {
+            album.clear();
+            view(fromArtist ? 1 : 2);
+            fromArtist = false;
+        } else if (stack->currentIndex() == 5 && !openPlaylist.isEmpty()) {
+            openPlaylist.clear();
+            openPlaylistName.clear();
+            refresh(5);
+        } else
+            view(3);
+    });
     on("library", [this] { view(4); });
     on("folder", [this] { view(0); });
     on("settings", [this] { settings(); });
@@ -51,34 +65,38 @@ void Window::wire() {
             play(-1);
         }
     });
-    click(1, "back", [this] {
-        artist.clear();
-        refresh(1);
-    });
-    click(2, "back", [this] {
-        album.clear();
-        view(fromArtist ? 1 : 2);
-        fromArtist = false;
-    });
     for (int i : {1, 2}) {
         connect(pages[i].list, &QListWidget::itemClicked, this, [this, i](auto item) {
             if (item->data(Kind) != "song")
                 activate(i, item);
         });
-        click(i, i == 1 ? "shuffle_play" : "sequential_play", [this, i] {
+    }
+    for (int i : {1, 2, 5}) {
+        auto run = [this, i](bool shuffled) {
             Paths paths;
             auto list = pages[i].list;
             for (int j = 0; j < list->count(); j++)
                 paths << list->item(j)->data(PathsRole).toStringList();
-            if (i == 2)
-                insert(paths, false, true);
-            else {
-                queue.replace(paths, -1);
-                queue.repeat = "none";
-                queue.shuffle(true);
-                play(0);
+            if (paths.empty()) {
+                if (i == 5)
+                    QMessageBox::information(
+                        this, tx("empty_playlist_title"),
+                        tx("empty_playlist_msg").replace("{name}", openPlaylistName));
+                return;
             }
-        });
+            if (!shuffled && i == 2) {
+                insert(paths, false, true);
+                return;
+            }
+            queue.shuffle(false);
+            queue.replace(paths, -1);
+            queue.repeat = "none";
+            if (shuffled)
+                queue.shuffle(true);
+            play(0);
+        };
+        click(i, "play", [run] { run(false); });
+        click(i, "shuffle_play", [run] { run(true); });
     }
     auto shortcut = [&](QKeySequence seq, auto fn) {
         auto s = new QShortcut(seq, this);

@@ -15,6 +15,17 @@ class DirectoryLabel : public QLabel {
     }
 };
 
+class ElidedLabel : public QLabel {
+    QSize minimumSizeHint() const override { return {0, QLabel::minimumSizeHint().height()}; }
+    void paintEvent(QPaintEvent *) override {
+        QPainter p(this);
+        p.setPen(palette().color(foregroundRole()));
+        auto r = contentsRect();
+        p.drawText(r, Qt::AlignLeft | Qt::AlignVCenter,
+                   fontMetrics().elidedText(text(), Qt::ElideRight, r.width()));
+    }
+};
+
 struct Page {
     QWidget *widget = new QWidget;
     QLabel *title = new QLabel, *count = new QLabel, *directory = new DirectoryLabel;
@@ -31,23 +42,58 @@ struct Page {
         actions->addWidget(b);
         return b;
     }
-    QWidget *detailBox = nullptr, *footer = nullptr, *heading = nullptr;
+    QWidget *detailBox = nullptr, *heading = nullptr;
+    QFrame *listBox = nullptr;
+    QVBoxLayout *listLayout = nullptr;
     QLabel *art = nullptr, *detailTitle = nullptr, *subtitle = nullptr;
-    void detail(bool active, Str name, Str sub, Str first) {
+    void detail(bool active, Str name, Str sub, Paths thumbs, bool collage = false) {
         layout->setContentsMargins(20, active ? 16 : 6, 20, 16);
         heading->setVisible(!active);
         detailBox->setVisible(active);
-        footer->setVisible(active);
+        if (listBox) {
+            if (active) {
+                listBox->setStyleSheet(
+                    "QFrame#listBox{background:#000;border:1px solid #1A1A1A;border-radius:4px;}");
+                listLayout->setContentsMargins(8, 7, 4, 7);
+                list->setStyleSheet("QListWidget{background:#000;border:none;border-radius:0;padding:0;}");
+            } else {
+                listBox->setStyleSheet("QFrame#listBox{background:transparent;border:none;}");
+                listLayout->setContentsMargins(0, 0, 0, 0);
+                list->setStyleSheet("QListWidget{padding-left:1px;padding-right:1px;}");
+            }
+        }
         if (!active)
             return;
         detailTitle->setText(name);
         subtitle->setText(sub);
-        QPixmap pix(thumb(first));
         art->clear();
-        if (pix.isNull())
+        if (thumbs.empty()) {
             art->setText(tx("no_cover"));
-        else
-            art->setPixmap(pix.scaled(80, 80, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        } else if (!collage) {
+            QPixmap pix(thumb(thumbs.first()));
+            if (pix.isNull())
+                art->setText(tx("no_cover"));
+            else
+                art->setPixmap(pix.scaled(80, 80, Qt::KeepAspectRatio, Qt::SmoothTransformation));
+        } else {
+            QPixmap canvas(80, 80);
+            canvas.fill(QColor("#222"));
+            QPainter p(&canvas);
+            p.setRenderHint(QPainter::SmoothPixmapTransform);
+            for (int j = 0; j < 4; j++) {
+                QRect box(j % 2 * 40, j / 2 * 40, 40, 40);
+                QPixmap pic;
+                auto path = thumbs.value(j);
+                if (!path.isEmpty() && pic.load(thumb(path)))
+                    p.drawPixmap(box, pic);
+                else {
+                    p.fillRect(box, QColor("#222"));
+                    p.setPen(QColor("#555"));
+                    p.drawText(box, Qt::AlignCenter, "♪");
+                }
+            }
+            art->setPixmap(canvas);
+        }
     }
     void build(int i) {
         layout = new QVBoxLayout(widget);
@@ -80,37 +126,48 @@ struct Page {
             add("save_as_playlist");
             add("clear");
         }
-        if (i == 1 || i == 2) {
+        if (i == 1 || i == 2 || i == 5) {
             detailBox = new QWidget;
             detailBox->hide();
             auto h = new QHBoxLayout(detailBox);
-            h->setContentsMargins(0, 0, 0, 0);
-            h->setSpacing(i == 1 ? 17 : 16);
+            h->setContentsMargins(3, 0, 0, 0);
+            h->setSpacing(16);
             art = new QLabel;
             art->setFixedSize(80, 80);
             art->setStyleSheet("background-color:#222;border-radius:4px;");
             art->setAlignment(Qt::AlignCenter);
             h->addWidget(art);
             auto col = new QVBoxLayout;
-            col->setAlignment(Qt::AlignVCenter);
-            col->setContentsMargins(0, 0, 0, 8);
-            col->setSpacing(5);
-            detailTitle = new QLabel;
-            subtitle = new QLabel;
-            detailTitle->setStyleSheet("font-size:17pt;font-weight:bold;");
-            subtitle->setStyleSheet("color:#AAA;font-size:13pt;");
+            col->setContentsMargins(0, 0, 0, 0);
+            col->setSpacing(1);
+            detailTitle = new ElidedLabel;
+            subtitle = new ElidedLabel;
+            detailTitle->setStyleSheet("font-size:20px;font-weight:bold;color:#FFFFFF;");
+            subtitle->setStyleSheet("color:#AAA;font-size:15px;");
             col->addWidget(detailTitle);
             col->addWidget(subtitle);
-            h->addLayout(col);
-            h->addStretch();
+            col->addStretch(1);
+            auto btnRow = new QHBoxLayout;
+            btnRow->setContentsMargins(0, 0, 0, 0);
+            btnRow->setSpacing(8);
+            auto playBtn = new QPushButton(tx("play"));
+            playBtn->setCursor(Qt::PointingHandCursor);
+            playBtn->setStyleSheet(
+                "QPushButton{background:#E63946; color:#FFF; border:none; padding:5px 16px;"
+                " border-radius:4px; font-weight:bold; font-size:12px;}"
+                "QPushButton:hover{background:#d62828;}");
+            buttons["play"] = playBtn;
+            auto shufBtn = new ShuffleButton;
+            shufBtn->setToolTip(tx("shuffle_play"));
+            int bh = playBtn->sizeHint().height();
+            shufBtn->setFixedSize(bh + 6, bh);
+            buttons["shuffle_play"] = shufBtn;
+            btnRow->addWidget(playBtn);
+            btnRow->addWidget(shufBtn);
+            btnRow->addStretch();
+            col->addLayout(btnRow);
+            h->addLayout(col, 1);
             layout->addWidget(detailBox);
-            footer = new QWidget;
-            footer->hide();
-            actions = new QHBoxLayout(footer);
-            actions->setContentsMargins(0, 0, 0, 0);
-            add("back")->setStyleSheet(primaryStyle);
-            actions->addStretch();
-            add(i == 1 ? "shuffle_play" : "sequential_play")->setStyleSheet(primaryStyle);
         }
         list->setStyleSheet("QListWidget{padding-left:1px;padding-right:1px;}");
         list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -119,9 +176,18 @@ struct Page {
         list->setItemDelegate(new Rows(list));
         list->setSelectionMode(QAbstractItemView::ExtendedSelection);
         list->setContextMenuPolicy(Qt::CustomContextMenu);
-        layout->addWidget(list, 1);
-        if (footer)
-            layout->addWidget(footer);
+        if (i == 1 || i == 2 || i == 5) {
+            listBox = new QFrame;
+            listBox->setObjectName("listBox");
+            listBox->setStyleSheet("QFrame#listBox{background:transparent;border:none;}");
+            listLayout = new QVBoxLayout(listBox);
+            listLayout->setContentsMargins(0, 0, 0, 0);
+            listLayout->setSpacing(0);
+            listLayout->addWidget(list);
+            layout->addWidget(listBox, 1);
+        } else {
+            layout->addWidget(list, 1);
+        }
     }
 };
 extern "C" bool wm_media_start(quintptr);
@@ -141,7 +207,7 @@ struct Window : QMainWindow {
     Str cache = config + "/library_cache.json", lists = root + "/playlists";
     QHash<Str, Obj> tracks;
     Paths library, folders;
-    Str artist, album, albumArtist;
+    Str artist, album, albumArtist, openPlaylist, openPlaylistName;
     bool fromArtist = false;
     Arr groups;
     int volume = 100;
@@ -199,6 +265,10 @@ struct Window : QMainWindow {
                     artist.clear();
                 if (i == 2)
                     album.clear();
+                if (i == 5) {
+                    openPlaylist.clear();
+                    openPlaylistName.clear();
+                }
                 fromArtist = false;
                 view(i);
             });
@@ -354,19 +424,30 @@ struct Window : QMainWindow {
             p.title->setText(tx(names[i]));
             p.input->setPlaceholderText(tx("search_" + names[i]));
             for (auto it = p.buttons.begin(); it != p.buttons.end(); ++it)
-                it.value()->setText(tx(it.key()));
+                if (it.key() == "shuffle_play")
+                    it.value()->setToolTip(tx(it.key()));
+                else
+                    it.value()->setText(tx(it.key()));
         }
         for (Str n : {"folder", "library", "back", "settings", "shuffle", "repeat"})
             left->btn[n]->setToolTip(tx(n == "folder"    ? "library"
                                         : n == "library" ? "lyrics"
                                         : n == "back"    ? "back_to_queue"
                                                          : n));
+        syncBackTip();
         canvas->update();
     }
+    bool inDetail() const {
+        int cur = stack->currentIndex();
+        return (cur == 1 && !artist.isEmpty()) || (cur == 2 && !album.isEmpty()) ||
+               (cur == 5 && !openPlaylist.isEmpty());
+    }
+    void syncBackTip() { left->btn["back"]->setToolTip(tx(inDetail() ? "back" : "back_to_queue")); }
     void view(int i) {
         stack->setCurrentIndex(i);
         tabs[i]->setChecked(true);
         refresh(i, !pages[i].input->text().trimmed().isEmpty());
+        syncBackTip();
     }
     void wire();
     void refresh(int i, bool resetScroll = false);
@@ -376,6 +457,7 @@ struct Window : QMainWindow {
     Arr exclusionItems();
     void settings();
     void removeRows(QList<int> ids, bool hide = false);
+    QList<QPair<Str, Str>> playlistFiles() const;
     bool writePlaylist(Str source, Str name, Paths items);
     void savePlaylist(Paths paths);
     void display();

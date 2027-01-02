@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "wmplayer"
-version = "0.2.0"
+version = "3.1.0"
 dependencies = [
  "encoding_rs",
  "lofty",

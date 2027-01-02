@@ -8,6 +8,30 @@ static Paths resolve(const Arr &ids, const Paths &library) {
         paths << library.value(id.toInt());
     return paths;
 }
+QList<QPair<Str, Str>> Window::playlistFiles() const {
+    Paths sources = cfg["playlist_locations"].toVariant().toStringList();
+    sources.prepend(lists);
+    Paths files;
+    for (auto source : sources) {
+        if (QFileInfo(source).isDir()) {
+            QDir d(source);
+            for (auto f : d.entryList({"*.m3u", "*.m3u8"}, QDir::Files))
+                files << d.absoluteFilePath(f);
+        } else if (QFileInfo(source).isFile())
+            files << source;
+    }
+    QList<QPair<Str, Str>> out;
+    QSet<Str> used;
+    for (auto file : files) {
+        auto info = QFileInfo(file);
+        auto name = info.completeBaseName();
+        if (used.contains(name) || !Paths{"m3u", "m3u8"}.contains(info.suffix().toLower()))
+            continue;
+        used.insert(name);
+        out.append({name, file});
+    }
+    return out;
+}
 void Window::refresh(int i, bool resetScroll) {
     if (i == 4)
         return;
@@ -37,7 +61,7 @@ void Window::refresh(int i, bool resetScroll) {
             auto t = track(s);
             auto a = t["artist"].toString(), b = t["album"].toString(),
                  name = t["title"].toString();
-            auto it = row(name, i == 0 ? a + " - " + b : a, {s}, "song", hr(t));
+            auto it = row(name, i == 0 || i == 5 ? a + " - " + b : a, {s}, "song", hr(t));
             it->setData(Position, k);
             it->setData(Playing, i == 3 && queue.current == k);
             if (i != 0 && !q.isEmpty())
@@ -49,32 +73,32 @@ void Window::refresh(int i, bool resetScroll) {
         p.count->setText(tx("tracks_count", queue.songs.size()));
         songs(queue.paths(queue.songs));
     } else if (i == 5) {
-        p.directory->setToolTip(tx("default_playlist_dir").replace("{path}", QDir::toNativeSeparators(lists)));
-        p.directory->setText(p.directory->toolTip());
-        Paths sources = cfg["playlist_locations"].toVariant().toStringList();
-        sources.prepend(lists);
-        Paths files;
-        for (auto source : sources) {
-            if (QFileInfo(source).isDir()) {
-                QDir d(source);
-                for (auto f : d.entryList({"*.m3u", "*.m3u8"}, QDir::Files))
-                    files << d.absoluteFilePath(f);
-            } else if (QFileInfo(source).isFile())
-                files << source;
+        if (!openPlaylist.isEmpty() && !QFileInfo::exists(openPlaylist)) {
+            openPlaylist.clear();
+            openPlaylistName.clear();
         }
-        QSet<Str> used;
-        for (auto file : files) {
-            auto info = QFileInfo(file);
-            auto name = info.completeBaseName();
-            if (used.contains(name) || !Paths{"m3u", "m3u8"}.contains(info.suffix().toLower()))
-                continue;
-            used.insert(name);
-            auto paths = playlist(file);
-            row(QFileInfo(file).completeBaseName(), tx("tracks_count", paths.size()), paths,
-                "playlist")
-                ->setData(File, file);
+        if (!openPlaylist.isEmpty()) {
+            auto items = playlist(openPlaylist);
+            double totalMs = 0;
+            for (auto &s : items)
+                totalMs += track(s)["duration_ms"].toDouble();
+            Str sub = tx("playlist_summary", items.size())
+                          .replace("{hours}", Str::number(totalMs / 3600000.0, 'f', 1));
+            p.detail(true, openPlaylistName, sub, items.mid(0, 4), true);
+            songs(items);
+        } else {
+            p.detail(false, {}, {}, {});
+            p.directory->setToolTip(
+                tx("default_playlist_dir").replace("{path}", QDir::toNativeSeparators(lists)));
+            p.directory->setText(p.directory->toolTip());
+            auto pls = playlistFiles();
+            for (auto &entry : pls) {
+                auto paths = playlist(entry.second);
+                row(entry.first, tx("tracks_count", paths.size()), paths, "playlist")
+                    ->setData(File, entry.second);
+            }
+            p.count->setText(tx("playlists_count", pls.size()));
         }
-        p.count->setText(tx("playlists_count", used.size()));
     } else {
         bool search = i == 0 && !q.isEmpty();
         Arr result = search ? array(request("search", q.toUtf8())) : groups;
@@ -173,7 +197,7 @@ void Window::refresh(int i, bool resetScroll) {
                      i == 1            ? p.count->text()
                      : first.isEmpty() ? Str()
                                        : track(first)["artist"].toString(),
-                     first);
+                     first.isEmpty() ? Paths{} : Paths{first});
         }
         if (search) {
             auto items = resolve(result.at(2).toArray(), library);
@@ -184,6 +208,7 @@ void Window::refresh(int i, bool resetScroll) {
     }
     list->verticalScrollBar()->setValue(scroll);
     list->setUpdatesEnabled(true);
+    syncBackTip();
 }
 void Window::activate(int i, Item *item) {
     if (!item || item->data(Heading).toBool())
@@ -210,13 +235,17 @@ void Window::activate(int i, Item *item) {
         insert(paths, false, true);
     } else if (i == 3)
         play(item->data(Position).toInt());
-    else if (i == 5 && paths.empty())
-        QMessageBox::information(this, tx("empty_playlist_title"),
-                                 tx("empty_playlist_msg").replace("{name}", item->text()));
-    else if (i == 5) {
-        queue.replace(paths, -1);
-        play(0);
-        view(3);
+    else if (kind == "playlist") {
+        openPlaylist = item->data(File).toString();
+        openPlaylistName = item->text();
+        refresh(5, true);
+    } else if (i == 5) {
+        Paths all;
+        auto list = pages[5].list;
+        for (int k = 0; k < list->count(); k++)
+            all << list->item(k)->data(PathsRole).toStringList();
+        queue.replace(all, list->row(item));
+        play(queue.current);
     }
 }
 bool Window::writePlaylist(Str source, Str name, Paths items) {
@@ -238,6 +267,8 @@ bool Window::writePlaylist(Str source, Str name, Paths items) {
         Paths locations = cfg["playlist_locations"].toVariant().toStringList();
         locations.removeIf([&](auto loc) { return QFileInfo(loc) == QFileInfo(source); });
         cfg["playlist_locations"] = Arr::fromStringList(locations);
+        if (openPlaylist == source)
+            openPlaylist = dest;
     }
     return true;
 }
@@ -259,7 +290,7 @@ void Window::contextMenu(int i, QPoint pt) {
     if (!it || it->data(Heading).toBool() || i == 4)
         return;
     auto global = list->viewport()->mapToGlobal(pt);
-    if (i == 5) {
+    if (i == 5 && openPlaylist.isEmpty()) {
         auto file = it->data(File).toString();
         auto name = it->text();
         ContextMenu m(this);
@@ -270,7 +301,15 @@ void Window::contextMenu(int i, QPoint pt) {
         del->setEnabled(writable);
         auto action = m.exec(global);
         if (action == load) {
-            activate(i, it);
+            auto paths = it->data(PathsRole).toStringList();
+            if (paths.empty())
+                QMessageBox::information(this, tx("empty_playlist_title"),
+                                         tx("empty_playlist_msg").replace("{name}", name));
+            else {
+                queue.replace(paths, -1);
+                play(0);
+                view(3);
+            }
             return;
         }
         if (action == rename) {
@@ -319,18 +358,16 @@ void Window::menu(Paths paths, QPoint global, int page, QList<int> ids) {
         add("play_next", [=, this] { insert(paths, false); });
         add("play_last", [=, this] { insert(paths, true); });
     }
-    refresh(5);
-    auto list = pages[5].list;
-    auto sub = new ContextMenu(&m, list->count() > 0);
+    auto pls = playlistFiles();
+    auto sub = new ContextMenu(&m, !pls.empty());
     sub->setTitle(tx("join_playlist"));
     m.addMenu(sub);
-    for (int k = 0; k < list->count(); k++) {
-        auto item = list->item(k);
-        Str file = item->data(File).toString();
-        auto existing = item->data(PathsRole).toStringList();
+    for (auto &entry : pls) {
+        Str name = entry.first, file = entry.second;
+        auto existing = playlist(file);
         bool all = std::all_of(paths.cbegin(), paths.cend(),
                                [&](auto &s) { return existing.contains(s, Qt::CaseInsensitive); });
-        auto act = sub->addAction(Str(item->text()).replace("&","&&"), this, [=, this]() mutable {
+        auto act = sub->addAction(Str(name).replace("&","&&"), this, [=, this]() mutable {
             for (auto &s : paths) {
                 if (all)
                     existing.removeAll(s);
@@ -343,7 +380,7 @@ void Window::menu(Paths paths, QPoint global, int page, QList<int> ids) {
         act->setProperty("right_checked", all);
     }
     auto t = track(paths.first());
-    if (list->count()) sub->addSeparator();
+    if (!pls.empty()) sub->addSeparator();
     sub->addAction(tx("new_playlist_ellipsis"), this, [=, this] { savePlaylist(paths); });
     bool exclude =
         !std::all_of(paths.cbegin(), paths.cend(), [&](auto &s) { return queue.hidden(s); });
